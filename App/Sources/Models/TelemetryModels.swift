@@ -1,0 +1,261 @@
+import Foundation
+import SwiftUI
+
+struct TelemetrySnapshot: Codable {
+    let version: String?
+    let timestamp: Double?
+    let deviceModel: String?
+    let osVersion: String?
+    let runningAsRoot: Bool?
+    let rootlessPrefix: String?
+    let battery: BatteryTelemetry?
+    let processSummary: ProcessSummary?
+    let processes: [ProcessTelemetry]?
+    let tweaks: [TweakInfo]?
+    let crashes: CrashReport?
+}
+
+struct BatteryTelemetry: Codable {
+    let available: Bool
+    let error: String?
+    let lowPowerMode: Bool?
+    let thermalPressureLevel: Int?
+    let thermalPressure: String?
+
+    let percent: Int?
+    let voltageMV: Int?
+    let bootVoltageMV: Int?
+    let instantAmperageMA: Int?
+    let averageAmperageMA: Int?
+    let powerWatts: Double?
+    let temperatureC: Double?
+    let cycleCount: Int?
+    let designCapacityMAh: Int?
+    let nominalCapacityMAh: Int?
+    let rawMaxCapacityMAh: Int?
+    let rawCurrentCapacityMAh: Int?
+    let nominalHealthPercent: Double?
+    let rawHealthPercent: Double?
+    let isCharging: Bool?
+    let externalConnected: Bool?
+    let fullyCharged: Bool?
+    let atCriticalLevel: Bool?
+
+    let cellVoltagesMV: [Int]?
+    let weightedRa: Int?
+    let qmaxMAh: Int?
+    let serial: String?
+    let chemID: String?
+    let adapter: AdapterTelemetry?
+    let lifetime: BatteryLifetime?
+
+    var thermalDisplayDE: String {
+        switch (thermalPressure ?? "nominal").lowercased() {
+        case "nominal":  return "Normal"
+        case "moderate": return "Erhöht"
+        case "heavy":    return "Hoch"
+        case "trapping", "critical": return "Kritisch"
+        case "sleeping": return "Drosselung"
+        default:         return thermalPressure ?? "Unbekannt"
+        }
+    }
+
+    var thermalColor: Color {
+        switch (thermalPressure ?? "nominal").lowercased() {
+        case "nominal":  return .green
+        case "moderate": return .yellow
+        case "heavy":    return .orange
+        default:         return .red
+        }
+    }
+}
+
+struct AdapterTelemetry: Codable {
+    let watts: Int?
+    let currentMA: Int?
+    let voltageMV: Int?
+    let name: String?
+    let description: String?
+    let isWireless: Bool?
+}
+
+struct BatteryLifetime: Codable {
+    let maxTempC: Double?
+    let minTempC: Double?
+    let avgTempC: Double?
+    let totalOperatingHours: Int?
+    let maxChargeCurrentMA: Int?
+    let maxDischargeCurrentMA: Int?
+    let maxPackVoltageMV: Int?
+    let minPackVoltageMV: Int?
+}
+
+struct ProcessSummary: Codable {
+    let totalProcesses: Int
+    let sampleDurationMs: Double
+    let totalCpuPercent: Double
+    let totalWakeupsPerSec: Double
+    let totalEnergyMw: Double
+    let highWakeupProcesses: Int
+    let rusageDeniedCount: Int
+    let runningAsRoot: Bool
+}
+
+struct ProcessTelemetry: Codable, Identifiable {
+    let pid: Int
+    let ppid: Int
+    let uid: Int
+    let name: String
+    let path: String
+    let bundleId: String
+    let category: String
+    let cpuPercent: Double
+    let userCpuPercent: Double
+    let systemCpuPercent: Double
+    let bgCpuPercent: Double
+    let wakeupsPerSec: Double
+    let idleWakeupsPerSec: Double
+    let interruptWakeupsPerSec: Double
+    let energyMw: Double
+    let diskReadKBPerSec: Double
+    let diskWriteKBPerSec: Double
+    let physFootprintMB: Double
+    let totalCpuSec: Double
+    let uptimeSec: Double
+    let drainScore: Double
+    let injectedTweaks: [String]
+
+    var id: Int { pid }
+
+    var categoryLabelDE: String {
+        switch category {
+        case "springboard": return "SpringBoard"
+        case "jailbreak":   return "Jailbreak"
+        case "app":         return "App"
+        default:            return "Daemon"
+        }
+    }
+
+    var categoryColor: Color {
+        switch category {
+        case "springboard": return .purple
+        case "jailbreak":   return .orange
+        case "app":         return .blue
+        default:            return .gray
+        }
+    }
+}
+
+struct TweakMatchedProcess: Codable, Identifiable {
+    let pid: Int
+    let name: String
+    let cpuPercent: Double
+    let wakeupsPerSec: Double
+    let drainScore: Double
+
+    var id: Int { pid }
+}
+
+struct TweakInfo: Codable, Identifiable {
+    let name: String
+    let fileName: String
+    let enabled: Bool
+    let scope: String
+    let impactLevel: String
+    let sizeKB: Double
+    let targetBundles: [String]
+    let targetExecutables: [String]
+    let matchedProcessCount: Int
+    let maxProcessDrainScore: Double
+    let combinedCpuPercent: Double
+    let combinedWakeupsPerSec: Double
+    let matchedProcesses: [TweakMatchedProcess]
+
+    var id: String { name }
+
+    var scopeLabelDE: String {
+        switch scope {
+        case "global_system":     return "System-weit"
+        case "global_uikit":      return "Global UIKit"
+        case "daemon":            return "System-Daemon"
+        case "springboard":       return "SpringBoard"
+        case "springboard_multi": return "SpringBoard +"
+        case "app_specific":      return "App-spezifisch"
+        default:                  return "Ungefiltert"
+        }
+    }
+
+    var impactColor: Color {
+        switch impactLevel {
+        case "high":   return .red
+        case "medium": return .orange
+        case "low":    return .green
+        default:       return .gray
+        }
+    }
+
+    var impactLabelDE: String {
+        switch impactLevel {
+        case "high":   return "Hoch"
+        case "medium": return "Mittel"
+        case "low":    return "Gering"
+        default:       return "Inaktiv"
+        }
+    }
+}
+
+struct CrashReport: Codable {
+    let totalCrashes24h: Int
+    let jetsamEvents24h: Int
+    let crashLoopProcesses: Int
+    let entries: [CrashEntry]
+}
+
+struct CrashEntry: Codable, Identifiable {
+    let processName: String
+    let count24h: Int
+    let count1h: Int
+    let isJetsam: Bool
+    let isCrashLoop: Bool
+    let latestTimestamp: Double
+    let latestFile: String
+
+    var id: String { processName }
+}
+
+struct LiveHistoryPoint: Identifiable {
+    let id = UUID()
+    let date: Date
+    let currentMA: Int
+    let watts: Double
+    let tempC: Double
+}
+
+struct DiagnosticFinding: Identifiable {
+    enum Severity {
+        case critical, warning, info, ok
+
+        var color: Color {
+            switch self {
+            case .critical: return .red
+            case .warning:  return .orange
+            case .info:     return .cyan
+            case .ok:       return .green
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .critical: return "exclamationmark.octagon.fill"
+            case .warning:  return "exclamationmark.triangle.fill"
+            case .info:     return "info.circle.fill"
+            case .ok:       return "checkmark.seal.fill"
+            }
+        }
+    }
+
+    let id = UUID()
+    let severity: Severity
+    let title: String
+    let detail: String
+}

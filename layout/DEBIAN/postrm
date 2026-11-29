@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+JBROOT="/var/jb"
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if [ -x "$JBROOT/usr/bin/uicache" ] && [ -d "$JBROOT/Applications/BatteryPulse.app" ]; then
+        "$JBROOT/usr/bin/uicache" -u "$JBROOT/Applications/BatteryPulse.app" || true
+    fi
+fi
+
+exit 0

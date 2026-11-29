@@ -1,0 +1,29 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface BPRootRunner : NSObject
+
+/// Runs the setuid-root `battmon` helper binary with `--json` and returns raw UTF-8 JSON bytes.
++ (nullable NSData *)fetchTelemetryJSONWithSampleMs:(NSUInteger)sampleMs
+                                              limit:(NSUInteger)limit
+                                              error:(NSError * _Nullable * _Nullable)error;
+
+/// Returns the rootless-aware preferences plist path shared with BatteryPulseTweak.
++ (NSString *)preferencesFilePath;
+
+/// Returns YES if BatteryPulseTweak.dylib is present in the rootless DynamicLibraries directory.
++ (BOOL)isTweakInstalled;
+
+/// Returns the resolved path of the `battmon` helper binary.
++ (NSString *)helperBinaryPath;
+
+/// Posts Darwin notification telling SpringBoard BatteryPulseTweak to reload preferences live.
++ (void)postPreferencesChangedNotification;
+
+/// Posts Darwin notification telling SpringBoard BatteryPulseTweak that the power profile changed.
++ (void)postPowerProfileChangedNotification;
+
+@end
+
+NS_ASSUME_NONNULL_END

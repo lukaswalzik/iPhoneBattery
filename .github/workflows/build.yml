@@ -1,0 +1,90 @@
+name: Build Rootless DEB (Dopamine iOS 15-16)
+
+on:
+  push:
+    branches:
+      - main
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-rootless-deb:
+    name: Build BatteryPulse Rootless (.deb)
+    runs-on: macos-15
+
+    env:
+      THEOS: ${{ github.workspace }}/.theos-toolchain
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools (ldid, dpkg)
+        run: |
+          brew install ldid dpkg
+          which ldid dpkg-deb
+          ldid -V || true
+
+      - name: Setup Theos
+        run: |
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/sdks"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "Using Xcode iPhoneOS SDK: $SDK_PATH"
+          ln -s "$SDK_PATH" "$THEOS/sdks/$(basename "$SDK_PATH")"
+          ls -la "$THEOS/sdks"
+
+      - name: Ensure Debian maintainer scripts are executable
+        run: |
+          chmod 0755 layout/DEBIAN/postinst layout/DEBIAN/postrm
+
+      - name: Build & Package Rootless DEB
+        run: |
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+
+      - name: Verify DEB contents, architectures & entitlements
+        run: |
+          set -e
+          DEB_FILE=$(ls -1 packages/*.deb | head -n 1)
+          echo "Built package: $DEB_FILE"
+          dpkg-deb -I "$DEB_FILE"
+          dpkg-deb -c "$DEB_FILE"
+
+          TMP_DIR=$(mktemp -d)
+          dpkg-deb -x "$DEB_FILE" "$TMP_DIR"
+
+          echo "=== Checking binary architectures ==="
+          lipo -info "$TMP_DIR/var/jb/usr/bin/battmon"
+          lipo -info "$TMP_DIR/var/jb/Applications/BatteryPulse.app/BatteryPulse"
+          lipo -info "$TMP_DIR/var/jb/Library/MobileSubstrate/DynamicLibraries/BatteryPulseTweak.dylib"
+
+          # Verify Tweak includes arm64e slice required for iPhone 14 Pro SpringBoard
+          lipo -info "$TMP_DIR/var/jb/Library/MobileSubstrate/DynamicLibraries/BatteryPulseTweak.dylib" | grep -q "arm64e"
+
+          echo "=== Checking embedded entitlements ==="
+          ldid -e "$TMP_DIR/var/jb/usr/bin/battmon"
+          ldid -e "$TMP_DIR/var/jb/Applications/BatteryPulse.app/BatteryPulse"
+
+          rm -rf "$TMP_DIR"
+
+      - name: Upload Rootless DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BatteryPulse-rootless-deb
+          path: packages/*.deb
+          if-no-files-found: error
+
+      - name: Create GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: packages/*.deb
+          generate_release_notes: true

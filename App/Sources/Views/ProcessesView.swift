@@ -1,0 +1,408 @@
+import SwiftUI
+
+struct ProcessesView: View {
+    @EnvironmentObject var telemetry: TelemetryStore
+
+    enum SortMode: String, CaseIterable, Identifiable {
+        case drain = "Drain"
+        case cpu = "CPU %"
+        case wakeups = "Wakeups"
+        case energy = "mW"
+        case ram = "RAM"
+        var id: String { rawValue }
+    }
+
+    @State private var searchText: String = ""
+    @State private var selectedCategory: String = "all"
+    @State private var sortMode: SortMode = .drain
+    @State private var selectedProcess: ProcessTelemetry?
+    @State private var showCrashSheet: Bool = false
+
+    private var filteredProcesses: [ProcessTelemetry] {
+        let base = telemetry.snapshot?.processes ?? []
+        let catFiltered = base.filter { proc in
+            if selectedCategory == "all" { return true }
+            if selectedCategory == "tweaked" { return !proc.injectedTweaks.isEmpty }
+            return proc.category == selectedCategory
+        }
+        let searchFiltered = searchText.trimmingCharacters(in: .whitespaces).isEmpty
+            ? catFiltered
+            : catFiltered.filter {
+                $0.name.localizedCaseInsensitiveContains(searchText) ||
+                $0.bundleId.localizedCaseInsensitiveContains(searchText) ||
+                $0.injectedTweaks.contains(where: { $0.localizedCaseInsensitiveContains(searchText) })
+            }
+
+        return searchFiltered.sorted { a, b in
+            switch sortMode {
+            case .drain:   return a.drainScore > b.drainScore
+            case .cpu:     return a.cpuPercent > b.cpuPercent
+            case .wakeups: return a.wakeupsPerSec > b.wakeupsPerSec
+            case .energy:  return a.energyMw > b.energyMw
+            case .ram:     return a.physFootprintMB > b.physFootprintMB
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationView {
+            List {
+                if let sum = telemetry.snapshot?.processSummary {
+                    Section {
+                        summaryBar(sum)
+                    }
+                }
+
+                if let crashes = telemetry.snapshot?.crashes,
+                   (crashes.crashLoopProcesses > 0 || crashes.totalCrashes24h > 0 || crashes.jetsamEvents24h > 0) {
+                    Section {
+                        crashBanner(crashes)
+                    }
+                }
+
+                Section {
+                    controlsBar
+                }
+
+                Section(header: Text("Aktive Prozesse (\(filteredProcesses.count))")) {
+                    if filteredProcesses.isEmpty {
+                        Text("Keine passenden Prozesse gefunden.")
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(filteredProcesses) { proc in
+                            Button {
+                                selectedProcess = proc
+                            } label: {
+                                processRow(proc)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Prozesse & Wakeups")
+            .searchable(text: $searchText, prompt: "Prozess, Bundle oder Tweak suchen")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        Task { await telemetry.refreshNow() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .sheet(item: $selectedProcess) { proc in
+                ProcessDetailSheet(proc: proc)
+            }
+            .sheet(isPresented: $showCrashSheet) {
+                if let crashes = telemetry.snapshot?.crashes {
+                    CrashReportSheet(report: crashes)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func summaryBar(_ sum: ProcessSummary) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Label(sum.runningAsRoot ? "Root-Telemetrie aktiv" : "Ohne Root (eingeschränkt)",
+                      systemImage: sum.runningAsRoot ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(sum.runningAsRoot ? .green : .orange)
+                Spacer()
+                Text("\(sum.totalProcesses) Prozesse · \(Int(sum.sampleDurationMs)) ms")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+
+            HStack(spacing: 0) {
+                statBox("Gesamt CPU", String(format: "%.1f%%", sum.totalCpuPercent), color: sum.totalCpuPercent > 80 ? .orange : .green)
+                statBox("Wakeups/s", String(format: "%.0f", sum.totalWakeupsPerSec), color: sum.totalWakeupsPerSec > 250 ? .orange : .cyan)
+                statBox("Prozess mW", String(format: "%.0f", sum.totalEnergyMw), color: .purple)
+                statBox("High-Wkup", "\(sum.highWakeupProcesses)", color: sum.highWakeupProcesses > 0 ? .red : .secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func statBox(_ title: String, _ value: String, color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+            Text(value)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func crashBanner(_ crashes: CrashReport) -> some View {
+        Button {
+            showCrashSheet = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: crashes.crashLoopProcesses > 0 ? "flame.fill" : "doc.text.magnifyingglass")
+                    .font(.title3)
+                    .foregroundColor(crashes.crashLoopProcesses > 0 ? .red : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(crashes.crashLoopProcesses > 0
+                         ? "Crash-Loop Alarm: \(crashes.crashLoopProcesses) Daemon(s)"
+                         : "CrashReporter (24h): \(crashes.totalCrashes24h) Crashes")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
+                    Text("Jetsam: \(crashes.jetsamEvents24h) · Tippen für Details")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var controlsBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    filterChip("Alle", key: "all")
+                    filterChip("Daemons", key: "daemon")
+                    filterChip("SpringBoard", key: "springboard")
+                    filterChip("Apps", key: "app")
+                    filterChip("Jailbreak", key: "jailbreak")
+                    filterChip("Mit Tweaks", key: "tweaked")
+                }
+            }
+
+            Picker("Sortierung", selection: $sortMode) {
+                ForEach(SortMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func filterChip(_ title: String, key: String) -> some View {
+        let active = selectedCategory == key
+        return Button {
+            selectedCategory = key
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(active ? Color.green : Color(UIColor.tertiarySystemFill))
+                .foregroundColor(active ? .black : .primary)
+                .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func processRow(_ proc: ProcessTelemetry) -> some View {
+        let scoreColor: Color = proc.drainScore >= 35 ? .red : (proc.drainScore >= 12 ? .orange : .green)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(proc.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("#\(proc.pid)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundColor(.secondary)
+                Spacer()
+                Text(proc.categoryLabelDE)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(proc.categoryColor.opacity(0.2))
+                    .foregroundColor(proc.categoryColor)
+                    .cornerRadius(5)
+            }
+
+            HStack(spacing: 12) {
+                Label(String(format: "%.1f%%", proc.cpuPercent), systemImage: "cpu")
+                    .foregroundColor(proc.cpuPercent >= 15 ? .orange : .primary)
+                Label(String(format: "%.0f/s", proc.wakeupsPerSec), systemImage: "bell.badge")
+                    .foregroundColor(proc.wakeupsPerSec >= 40 ? .red : .secondary)
+                if proc.energyMw > 0.5 {
+                    Text(String(format: "%.0f mW", proc.energyMw))
+                        .foregroundColor(.purple)
+                }
+                Spacer()
+                Text(String(format: "%.0f MB", proc.physFootprintMB))
+                    .foregroundColor(.secondary)
+            }
+            .font(.caption.monospacedDigit())
+
+            if !proc.injectedTweaks.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "puzzlepiece.extension.fill")
+                        .font(.caption2)
+                        .foregroundColor(.orange)
+                    Text("\(proc.injectedTweaks.count) Tweaks: \(proc.injectedTweaks.prefix(3).joined(separator: ", "))")
+                        .font(.caption2)
+                        .foregroundColor(.orange)
+                        .lineLimit(1)
+                }
+            }
+
+            GeometryReader { geo in
+                let fraction = min(1.0, max(0.03, proc.drainScore / 60.0))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.gray.opacity(0.2))
+                    Capsule().fill(scoreColor).frame(width: geo.size.width * CGFloat(fraction))
+                }
+            }
+            .frame(height: 4)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct ProcessDetailSheet: View {
+    let proc: ProcessTelemetry
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section(header: Text("Identität")) {
+                    row("Prozess", proc.name)
+                    row("PID / PPID / UID", "\(proc.pid) / \(proc.ppid) / \(proc.uid)")
+                    row("Kategorie", proc.categoryLabelDE)
+                    if !proc.bundleId.isEmpty {
+                        row("Bundle ID", proc.bundleId)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Pfad").font(.caption).foregroundColor(.secondary)
+                        Text(proc.path.isEmpty ? "-" : proc.path)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+
+                Section(header: Text("Live-Last & Wakeups")) {
+                    row("Drain-Score", String(format: "%.1f", proc.drainScore))
+                    row("CPU Gesamt", String(format: "%.2f%% (User %.1f%% / Sys %.1f%%)", proc.cpuPercent, proc.userCpuPercent, proc.systemCpuPercent))
+                    row("Background QoS CPU", String(format: "%.2f%%", proc.bgCpuPercent))
+                    row("Wakeups Gesamt", String(format: "%.1f /s", proc.wakeupsPerSec))
+                    row("Idle / Interrupt Wakeups", String(format: "%.1f / %.1f /s", proc.idleWakeupsPerSec, proc.interruptWakeupsPerSec))
+                    row("Energie (A16 Accounting)", String(format: "%.1f mW", proc.energyMw))
+                    row("Disk I/O (Read / Write)", String(format: "%.1f / %.1f KB/s", proc.diskReadKBPerSec, proc.diskWriteKBPerSec))
+                    row("RAM (Phys Footprint)", String(format: "%.1f MB", proc.physFootprintMB))
+                    row("Kumulierte CPU-Zeit", String(format: "%.1f s", proc.totalCpuSec))
+                    row("Laufzeit (Uptime)", formatUptime(proc.uptimeSec))
+                }
+
+                Section(header: Text("Injizierte Dopamine-Tweaks (\(proc.injectedTweaks.count))")) {
+                    if proc.injectedTweaks.isEmpty {
+                        Text("Keine passenden Tweak-Filter für diesen Prozess gefunden.")
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(proc.injectedTweaks, id: \.self) { tweak in
+                            Label(tweak, systemImage: "puzzlepiece.extension.fill")
+                                .foregroundColor(.orange)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(proc.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Fertig") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundColor(.secondary)
+            Spacer()
+            Text(value).font(.subheadline.monospacedDigit())
+        }
+    }
+
+    private func formatUptime(_ sec: Double) -> String {
+        let s = Int(sec)
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        if h > 0 { return "\(h)h \(m)m" }
+        if m > 0 { return "\(m)m \(s % 60)s" }
+        return "\(s)s"
+    }
+}
+
+struct CrashReportSheet: View {
+    let report: CrashReport
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section(header: Text("Übersicht (letzte 24 Stunden)")) {
+                    HStack {
+                        Text("Abstürze gesamt")
+                        Spacer()
+                        Text("\(report.totalCrashes24h)").bold()
+                    }
+                    HStack {
+                        Text("Jetsam (RAM-Kills)")
+                        Spacer()
+                        Text("\(report.jetsamEvents24h)").bold()
+                    }
+                    HStack {
+                        Text("Crash-Looping Daemons")
+                        Spacer()
+                        Text("\(report.crashLoopProcesses)")
+                            .bold()
+                            .foregroundColor(report.crashLoopProcesses > 0 ? .red : .green)
+                    }
+                }
+
+                Section(header: Text("Betroffene Prozesse")) {
+                    ForEach(report.entries) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(entry.processName)
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                                if entry.isCrashLoop {
+                                    Text("CRASH-LOOP")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.red.opacity(0.25))
+                                        .foregroundColor(.red)
+                                        .cornerRadius(4)
+                                }
+                            }
+                            Text("24h: \(entry.count24h)x · Letzte Stunde: \(entry.count1h)x")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Text(entry.latestFile)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            .navigationTitle("Crash-Analyse (24h)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Fertig") { dismiss() }
+                }
+            }
+        }
+    }
+}

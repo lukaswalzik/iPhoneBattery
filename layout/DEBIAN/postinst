@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+JBROOT="/var/jb"
+if [ ! -d "$JBROOT" ] && [ -n "$DPKG_ROOT" ]; then
+    JBROOT="$DPKG_ROOT"
+fi
+
+# Ensure root helper has setuid-root permissions so the mobile SwiftUI app
+# can collect full root-level process & daemon telemetry without running UI as root.
+if [ -f "$JBROOT/usr/bin/battmon" ]; then
+    chown 0:0 "$JBROOT/usr/bin/battmon" || true
+    chmod 4755 "$JBROOT/usr/bin/battmon" || true
+fi
+
+# Register BatteryPulse.app on the Home Screen
+if [ -x "$JBROOT/usr/bin/uicache" ] && [ -d "$JBROOT/Applications/BatteryPulse.app" ]; then
+    "$JBROOT/usr/bin/uicache" -p "$JBROOT/Applications/BatteryPulse.app" || true
+fi
+
+exit 0

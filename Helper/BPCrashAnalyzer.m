@@ -72,7 +72,7 @@ static NSString *BPExtractProcessNameFromLogFile(NSString *fileName) {
                     @"processName": procName,
                     @"count24h": @(0),
                     @"count1h": @(0),
-                    @"isJetsam": @(isJetsam),
+                    @"isJetsam": isJetsam ? @YES : @NO,
                     @"latestTimestamp": @(0.0),
                     @"latestFile": file
                 }];
@@ -99,7 +99,7 @@ static NSString *BPExtractProcessNameFromLogFile(NSString *fileName) {
         NSUInteger c1  = [entry[@"count1h"] unsignedIntegerValue];
         BOOL isJetsam = [entry[@"isJetsam"] boolValue];
         BOOL isCrashLoop = (!isJetsam && (c1 >= 2 || c24 >= 3));
-        entry[@"isCrashLoop"] = @(isCrashLoop);
+        entry[@"isCrashLoop"] = isCrashLoop ? @YES : @NO;
         if (isCrashLoop) crashLoopCount++;
         [items addObject:entry];
     }

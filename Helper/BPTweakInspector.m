@@ -191,7 +191,7 @@ static BOOL BPTweakMatchesProcess(NSArray<NSString *> *bundles,
         [tweaks addObject:@{
             @"name": baseName,
             @"fileName": file,
-            @"enabled": @(enabled),
+            @"enabled": enabled ? @YES : @NO,
             @"scope": scope,
             @"impactLevel": impactLevel,
             @"sizeKB": @(round((double)fileSize / 1024.0 * 10.0) / 10.0),

@@ -43,9 +43,16 @@ final class TelemetryStore: ObservableObject {
 
         let result: Result<(TelemetrySnapshot, String), Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let data = try BPRootRunner.fetchTelemetryJSON(withSampleMs: sampleMs, limit: 60)
-                let decoded = try JSONDecoder().decode(TelemetrySnapshot.self, from: data)
-                let rawText = String(data: data, encoding: .utf8) ?? ""
+                let rawData = try BPRootRunner.fetchTelemetryJSON(withSampleMs: sampleMs, limit: 60)
+                // Defensively strip any stray non-JSON output before the root '{' object
+                let jsonData: Data
+                if let braceIdx = rawData.firstIndex(of: UInt8(ascii: "{")) {
+                    jsonData = rawData.subdata(in: braceIdx..<rawData.endIndex)
+                } else {
+                    jsonData = rawData
+                }
+                let decoded = try JSONDecoder().decode(TelemetrySnapshot.self, from: jsonData)
+                let rawText = String(data: jsonData, encoding: .utf8) ?? ""
                 return .success((decoded, rawText))
             } catch {
                 return .failure(error)
@@ -75,8 +82,30 @@ final class TelemetryStore: ObservableObject {
             self.findings = Self.evaluateDiagnostics(snap)
 
         case .failure(let err):
-            self.lastError = err.localizedDescription
+            self.lastError = Self.describeError(err)
         }
+    }
+
+    private static func describeError(_ error: Error) -> String {
+        if let decErr = error as? DecodingError {
+            switch decErr {
+            case .typeMismatch(let type, let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                return "JSON Typfehler bei '\(path)' (erwartet \(type)): \(ctx.debugDescription)"
+            case .keyNotFound(let key, let ctx):
+                let path = (ctx.codingPath.map(\.stringValue) + [key.stringValue]).joined(separator: ".")
+                return "JSON Feld fehlt: '\(path)'"
+            case .valueNotFound(let type, let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                return "JSON Wert nil bei '\(path)' (erwartet \(type))"
+            case .dataCorrupted(let ctx):
+                let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+                return "JSON ungültig bei '\(path)': \(ctx.debugDescription)"
+            @unknown default:
+                return decErr.localizedDescription
+            }
+        }
+        return error.localizedDescription
     }
 
     func buildTextReport() -> String {

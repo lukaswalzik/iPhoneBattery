@@ -109,7 +109,7 @@ struct PowerSaverView: View {
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --watch 2")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.1.0")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.1.1")
                 }
             }
             .navigationTitle("Steuerung")

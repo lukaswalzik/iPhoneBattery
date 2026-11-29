@@ -39,11 +39,11 @@ static NSDictionary *BPCollectSnapshot(BOOL includeBattery,
                                        NSUInteger sampleMs,
                                        NSUInteger processLimit) {
     NSMutableDictionary *root = [NSMutableDictionary dictionary];
-    root[@"version"] = @"0.1.0";
+    root[@"version"] = @"0.1.1";
     root[@"timestamp"] = @(round([[NSDate date] timeIntervalSince1970]));
     root[@"deviceModel"] = BPDeviceModelIdentifier();
     root[@"osVersion"] = [[NSProcessInfo processInfo] operatingSystemVersionString] ?: @"";
-    root[@"runningAsRoot"] = @(geteuid() == 0);
+    root[@"runningAsRoot"] = (geteuid() == 0) ? @YES : @NO;
     root[@"rootlessPrefix"] = BPRootPath(@"/");
 
     if (includeBattery) {

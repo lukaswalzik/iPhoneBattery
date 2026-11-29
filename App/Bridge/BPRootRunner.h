@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs the setuid-root `battmon` helper binary with `--json` and returns raw UTF-8 JSON bytes.
 + (nullable NSData *)fetchTelemetryJSONWithSampleMs:(NSUInteger)sampleMs
                                               limit:(NSUInteger)limit
+                                    includePowerlog:(BOOL)includePowerlog
                                               error:(NSError * _Nullable * _Nullable)error;
 
 /// Returns the rootless-aware preferences plist path shared with BatteryPulseTweak.

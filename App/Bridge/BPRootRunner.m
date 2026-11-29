@@ -33,6 +33,7 @@ extern char **environ;
 
 + (nullable NSData *)fetchTelemetryJSONWithSampleMs:(NSUInteger)sampleMs
                                               limit:(NSUInteger)limit
+                                    includePowerlog:(BOOL)includePowerlog
                                               error:(NSError * _Nullable * _Nullable)error {
     NSString *helperPath = [self helperBinaryPath];
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:helperPath]) {
@@ -63,15 +64,18 @@ extern char **environ;
     NSString *sampleArg = [NSString stringWithFormat:@"%lu", (unsigned long)sampleMs];
     NSString *limitArg  = [NSString stringWithFormat:@"%lu", (unsigned long)limit];
 
-    const char *argv[] = {
-        helperPath.fileSystemRepresentation,
-        "--json",
-        "--sample-ms",
-        sampleArg.UTF8String,
-        "--limit",
-        limitArg.UTF8String,
-        NULL
-    };
+    const char *argv[10];
+    int argc = 0;
+    argv[argc++] = helperPath.fileSystemRepresentation;
+    argv[argc++] = "--json";
+    argv[argc++] = "--sample-ms";
+    argv[argc++] = sampleArg.UTF8String;
+    argv[argc++] = "--limit";
+    argv[argc++] = limitArg.UTF8String;
+    if (!includePowerlog) {
+        argv[argc++] = "--skip-powerlog";
+    }
+    argv[argc] = NULL;
 
     pid_t childPid = 0;
     int spawnRes = posix_spawn(&childPid,
@@ -96,7 +100,7 @@ extern char **environ;
         return nil;
     }
 
-    NSMutableData *output = [NSMutableData dataWithCapacity:32768];
+    NSMutableData *output = [NSMutableData dataWithCapacity:65536];
     uint8_t buffer[8192];
     ssize_t bytesRead = 0;
     while ((bytesRead = read(outPipe[0], buffer, sizeof(buffer))) > 0) {

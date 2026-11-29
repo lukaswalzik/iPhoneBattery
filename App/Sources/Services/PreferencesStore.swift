@@ -6,6 +6,10 @@ final class PreferencesStore: ObservableObject {
     @Published var hudCompact: Bool = false
     @Published var hudIntervalSec: Double = 3.0
     @Published var powerProfile: String = "balanced"
+    @Published var autoLpmOnLock: Bool = false
+    @Published var autoLpmThreshold: Int = 0
+    @Published var reduceMotionEnabled: Bool = false
+    @Published var standbyTrackingEnabled: Bool = true
     @Published var tweakInstalled: Bool = false
 
     init() {
@@ -26,6 +30,12 @@ final class PreferencesStore: ObservableObject {
         if let profile = dict["powerProfile"] as? String {
             powerProfile = profile
         }
+        autoLpmOnLock = (dict["autoLpmOnLock"] as? Bool) ?? false
+        autoLpmThreshold = (dict["autoLpmThreshold"] as? Int) ?? 0
+        reduceMotionEnabled = (dict["reduceMotionEnabled"] as? Bool) ?? false
+        if let track = dict["standbyTrackingEnabled"] as? Bool {
+            standbyTrackingEnabled = track
+        }
     }
 
     func save(notifyProfile: Bool = false) {
@@ -38,6 +48,10 @@ final class PreferencesStore: ObservableObject {
         dict["hudCompact"] = hudCompact
         dict["hudIntervalSec"] = hudIntervalSec
         dict["powerProfile"] = powerProfile
+        dict["autoLpmOnLock"] = autoLpmOnLock
+        dict["autoLpmThreshold"] = autoLpmThreshold
+        dict["reduceMotionEnabled"] = reduceMotionEnabled
+        dict["standbyTrackingEnabled"] = standbyTrackingEnabled
 
         _ = (dict as NSDictionary).write(toFile: path, atomically: true)
         BPRootRunner.postPreferencesChangedNotification()

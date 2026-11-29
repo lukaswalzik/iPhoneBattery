@@ -100,10 +100,16 @@ static BOOL BPTweakMatchesProcess(NSArray<NSString *> *bundles,
             continue;
         }
 
-        if (baseName.length == 0 || [seenNames containsObject:baseName]) {
+        if (baseName.length == 0) {
             continue;
         }
-        [seenNames addObject:baseName];
+        NSString *displayName = [baseName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (displayName.length == 0) displayName = baseName;
+
+        if ([seenNames containsObject:displayName]) {
+            continue;
+        }
+        [seenNames addObject:displayName];
 
         NSString *dylibPath = [tweaksDir stringByAppendingPathComponent:file];
         NSString *plistPath = [tweaksDir stringByAppendingPathComponent:[baseName stringByAppendingString:@".plist"]];
@@ -141,8 +147,8 @@ static BOOL BPTweakMatchesProcess(NSArray<NSString *> *bundles,
             for (NSMutableDictionary<NSString *, id> *proc in processes) {
                 if (BPTweakMatchesProcess(bundles, executables, proc)) {
                     NSMutableArray *injected = proc[@"injectedTweaks"];
-                    if ([injected isKindOfClass:[NSMutableArray class]] && ![injected containsObject:baseName]) {
-                        [injected addObject:baseName];
+                    if ([injected isKindOfClass:[NSMutableArray class]] && ![injected containsObject:displayName]) {
+                        [injected addObject:displayName];
                     }
 
                     double ds = [proc[@"drainScore"] doubleValue];
@@ -189,7 +195,7 @@ static BOOL BPTweakMatchesProcess(NSArray<NSString *> *bundles,
         }
 
         [tweaks addObject:@{
-            @"name": baseName,
+            @"name": displayName,
             @"fileName": file,
             @"enabled": enabled ? @YES : @NO,
             @"scope": scope,

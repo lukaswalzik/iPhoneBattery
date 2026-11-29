@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ProcessesView: View {
     @EnvironmentObject var telemetry: TelemetryStore
@@ -7,7 +8,6 @@ struct ProcessesView: View {
         case drain = "Drain"
         case cpu = "CPU %"
         case wakeups = "Wakeups"
-        case energy = "mW"
         case ram = "RAM"
         var id: String { rawValue }
     }
@@ -38,7 +38,6 @@ struct ProcessesView: View {
             case .drain:   return a.drainScore > b.drainScore
             case .cpu:     return a.cpuPercent > b.cpuPercent
             case .wakeups: return a.wakeupsPerSec > b.wakeupsPerSec
-            case .energy:  return a.energyMw > b.energyMw
             case .ram:     return a.physFootprintMB > b.physFootprintMB
             }
         }
@@ -86,7 +85,7 @@ struct ProcessesView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
-                        Task { await telemetry.refreshNow() }
+                        Task { await telemetry.refreshNow(forcePowerlog: false) }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
@@ -120,7 +119,6 @@ struct ProcessesView: View {
             HStack(spacing: 0) {
                 statBox("Gesamt CPU", String(format: "%.1f%%", sum.totalCpuPercent), color: sum.totalCpuPercent > 80 ? .orange : .green)
                 statBox("Wakeups/s", String(format: "%.0f", sum.totalWakeupsPerSec), color: sum.totalWakeupsPerSec > 250 ? .orange : .cyan)
-                statBox("Prozess mW", String(format: "%.0f", sum.totalEnergyMw), color: .purple)
                 statBox("High-Wkup", "\(sum.highWakeupProcesses)", color: sum.highWakeupProcesses > 0 ? .red : .secondary)
             }
         }
@@ -153,7 +151,7 @@ struct ProcessesView: View {
                          : "CrashReporter (24h): \(crashes.totalCrashes24h) Crashes")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.primary)
-                    Text("Jetsam: \(crashes.jetsamEvents24h) · Tippen für Details")
+                    Text("Jetsam: \(crashes.jetsamEvents24h) · Tippen für Backtrace & Tweak-Ursachen")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -230,9 +228,9 @@ struct ProcessesView: View {
                     .foregroundColor(proc.cpuPercent >= 15 ? .orange : .primary)
                 Label(String(format: "%.0f/s", proc.wakeupsPerSec), systemImage: "bell.badge")
                     .foregroundColor(proc.wakeupsPerSec >= 40 ? .red : .secondary)
-                if proc.energyMw > 0.5 {
-                    Text(String(format: "%.0f mW", proc.energyMw))
-                        .foregroundColor(.purple)
+                if proc.diskWriteKBPerSec >= 10.0 {
+                    Text(String(format: "W %.0f KB/s", proc.diskWriteKBPerSec))
+                        .foregroundColor(.cyan)
                 }
                 Spacer()
                 Text(String(format: "%.0f MB", proc.physFootprintMB))
@@ -293,7 +291,9 @@ struct ProcessDetailSheet: View {
                     row("Background QoS CPU", String(format: "%.2f%%", proc.bgCpuPercent))
                     row("Wakeups Gesamt", String(format: "%.1f /s", proc.wakeupsPerSec))
                     row("Idle / Interrupt Wakeups", String(format: "%.1f / %.1f /s", proc.idleWakeupsPerSec, proc.interruptWakeupsPerSec))
-                    row("Energie (A16 Accounting)", String(format: "%.1f mW", proc.energyMw))
+                    if proc.energyMw > 0.5 {
+                        row("Energie (Kernel)", String(format: "%.1f mW", proc.energyMw))
+                    }
                     row("Disk I/O (Read / Write)", String(format: "%.1f / %.1f KB/s", proc.diskReadKBPerSec, proc.diskWriteKBPerSec))
                     row("RAM (Phys Footprint)", String(format: "%.1f MB", proc.physFootprintMB))
                     row("Kumulierte CPU-Zeit", String(format: "%.1f s", proc.totalCpuSec))
@@ -367,32 +367,47 @@ struct CrashReportSheet: View {
                     }
                 }
 
-                Section(header: Text("Betroffene Prozesse")) {
+                Section(header: Text("Betroffene Prozesse (antippen für Backtrace)")) {
                     ForEach(report.entries) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(entry.processName)
-                                    .font(.subheadline.weight(.semibold))
-                                Spacer()
-                                if entry.isCrashLoop {
-                                    Text("CRASH-LOOP")
-                                        .font(.caption2.weight(.bold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.red.opacity(0.25))
-                                        .foregroundColor(.red)
-                                        .cornerRadius(4)
+                        NavigationLink(destination: CrashDetailView(entry: entry)) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(entry.processName)
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    if entry.isCrashLoop {
+                                        Text("CRASH-LOOP")
+                                            .font(.caption2.weight(.bold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.red.opacity(0.25))
+                                            .foregroundColor(.red)
+                                            .cornerRadius(4)
+                                    }
+                                }
+                                Text("24h: \(entry.count24h)x · Letzte Stunde: \(entry.count1h)x")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                if let exc = entry.exceptionType, !exc.isEmpty {
+                                    Text(exc)
+                                        .font(.caption2)
+                                        .foregroundColor(.orange)
+                                        .lineLimit(1)
+                                }
+                                if let suspects = entry.suspectTweaks, !suspects.isEmpty {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "puzzlepiece.extension.fill")
+                                            .font(.caption2)
+                                            .foregroundColor(.red)
+                                        Text("Verdächtig: \(suspects.prefix(3).joined(separator: ", "))")
+                                            .font(.caption2)
+                                            .foregroundColor(.red)
+                                            .lineLimit(1)
+                                    }
                                 }
                             }
-                            Text("24h: \(entry.count24h)x · Letzte Stunde: \(entry.count1h)x")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Text(entry.latestFile)
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
                     }
                 }
             }
@@ -404,5 +419,94 @@ struct CrashReportSheet: View {
                 }
             }
         }
+    }
+}
+
+struct CrashDetailView: View {
+    let entry: CrashEntry
+    @State private var copied: Bool = false
+
+    var body: some View {
+        List {
+            Section(header: Text("Crash-Zusammenfassung")) {
+                row("Prozess", entry.processName)
+                row("Häufigkeit (24h / 1h)", "\(entry.count24h)x / \(entry.count1h)x")
+                if let exc = entry.exceptionType, !exc.isEmpty {
+                    row("Exception", exc)
+                }
+                if let term = entry.terminationReason, !term.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Ursache").font(.caption).foregroundColor(.secondary)
+                        Text(term).font(.caption).textSelection(.enabled)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Letzte Log-Datei").font(.caption).foregroundColor(.secondary)
+                    Text(entry.latestFile)
+                        .font(.system(.caption2, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            }
+
+            Section(header: Text("Beteiligte Tweaks / Dylibs im Crash-Log")) {
+                let suspects = entry.suspectTweaks ?? []
+                if suspects.isEmpty {
+                    Text("Keine Jailbreak-Dylibs direkt im Crash-Stack gefunden.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(suspects, id: \.self) { tw in
+                        Label(tw, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundColor(.red)
+                    }
+                }
+            }
+
+            if let frames = entry.topFrames, !frames.isEmpty {
+                Section(header: Text("Faulting Thread Backtrace (Top Frames)")) {
+                    ForEach(Array(frames.enumerated()), id: \.offset) { _, frame in
+                        Text(frame)
+                            .font(.system(.caption2, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    UIPasteboard.general.string = buildCrashCopyText()
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { copied = false }
+                } label: {
+                    Label(copied ? "Crash-Details kopiert!" : "Crash-Details kopieren",
+                          systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                        .foregroundColor(copied ? .green : .accentColor)
+                }
+            }
+        }
+        .navigationTitle(entry.processName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ k: String, _ v: String) -> some View {
+        HStack {
+            Text(k).foregroundColor(.secondary)
+            Spacer()
+            Text(v).font(.subheadline)
+        }
+    }
+
+    private func buildCrashCopyText() -> String {
+        var lines: [String] = []
+        lines.append("Crash-Inspektor: \(entry.processName) (\(entry.count24h)x/24h, \(entry.count1h)x/1h)")
+        lines.append("Datei: \(entry.latestFile)")
+        if let exc = entry.exceptionType, !exc.isEmpty { lines.append("Exception: \(exc)") }
+        if let term = entry.terminationReason, !term.isEmpty { lines.append("Ursache: \(term)") }
+        if let sus = entry.suspectTweaks, !sus.isEmpty { lines.append("Tweaks: \(sus.joined(separator: ", "))") }
+        if let frames = entry.topFrames, !frames.isEmpty {
+            lines.append("Frames:")
+            lines.append(contentsOf: frames)
+        }
+        return lines.joined(separator: "\n")
     }
 }

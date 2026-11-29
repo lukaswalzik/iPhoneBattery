@@ -122,6 +122,12 @@ static NSString *BPThermalPressureString(uint64_t level) {
     out[@"available"] = available ? @YES : @NO;
     out[@"lowPowerMode"] = [NSProcessInfo processInfo].isLowPowerModeEnabled ? @YES : @NO;
 
+    // Detect iPhone 14 Pro Always-On Display setting
+    NSDictionary *sbPrefs = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.apple.springboard.plist"];
+    if (sbPrefs[@"SBEnableAlwaysOn"] != nil) {
+        out[@"alwaysOnDisplay"] = [sbPrefs[@"SBEnableAlwaysOn"] boolValue] ? @YES : @NO;
+    }
+
     uint64_t thermalLevel = [self readThermalPressureLevel];
     out[@"thermalPressureLevel"] = @(thermalLevel);
     out[@"thermalPressure"] = BPThermalPressureString(thermalLevel);

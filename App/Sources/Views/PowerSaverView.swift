@@ -13,8 +13,8 @@ struct PowerSaverView: View {
         NavigationView {
             Form {
                 Section(
-                    header: Text("SpringBoard Live-HUD (Tweak-Modul)"),
-                    footer: Text("Zeigt eine verschiebbare mA/W/°C-Pille direkt unter der Dynamic Island an. Pausiert bei gesperrtem Display automatisch (0 Standby-Wakeups). Wirkt sofort ohne Respring.")
+                    header: Text("Aktive Stromspar-Automatik (Tweak v0.2)"),
+                    footer: Text("Auto-LPM im Standby schaltet beim Sperren automatisch Apples Stromsparmodus ein (drosselt assetsd, cloudd, Hintergrund-Wakeups & 5G) und beim Entsperren wieder aus — volle 120 Hz bei Nutzung, maximaler Schutz im Standby.")
                 ) {
                     HStack {
                         Label("Tweak-Status", systemImage: prefs.tweakInstalled ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -25,6 +25,51 @@ struct PowerSaverView: View {
                             .foregroundColor(.secondary)
                     }
 
+                    Toggle("Auto-Stromsparmodus im Standby", isOn: $prefs.autoLpmOnLock)
+                        .onChange(of: prefs.autoLpmOnLock) { _ in prefs.save(notifyProfile: true) }
+
+                    Picker("Auto-LPM ab Akkustand", selection: $prefs.autoLpmThreshold) {
+                        Text("Aus").tag(0)
+                        Text("Unter 20 %").tag(20)
+                        Text("Unter 30 %").tag(30)
+                        Text("Unter 40 %").tag(40)
+                        Text("Unter 50 %").tag(50)
+                    }
+                    .onChange(of: prefs.autoLpmThreshold) { _ in prefs.save(notifyProfile: true) }
+
+                    Toggle("Standby-Drain aufzeichnen (0 Wakeups)", isOn: $prefs.standbyTrackingEnabled)
+                        .onChange(of: prefs.standbyTrackingEnabled) { _ in prefs.save() }
+                }
+
+                Section(
+                    header: Text("Display & ProMotion (iPhone 14 Pro)"),
+                    footer: Text("Das 120 Hz ProMotion OLED gehört neben 5G zu den größten Einzelverbrauchern. 'Bildrate beschränken' begrenzt das Display systemweit auf 60 Hz ohne Stromsparmodus.")
+                ) {
+                    let maxHz = UIScreen.main.maximumFramesPerSecond
+                    HStack {
+                        Label("Aktuelle Max-Bildrate", systemImage: "display")
+                        Spacer()
+                        Text("\(maxHz) Hz")
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .foregroundColor(maxHz <= 60 ? .green : .cyan)
+                    }
+
+                    Toggle("Bewegung reduzieren (GPU sparen)", isOn: $prefs.reduceMotionEnabled)
+                        .onChange(of: prefs.reduceMotionEnabled) { _ in prefs.save(notifyProfile: true) }
+
+                    Button {
+                        if let url = URL(string: "App-Prefs:root=ACCESSIBILITY&path=MOTION_TITLE") {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("60 Hz „Bildrate beschränken“ öffnen", systemImage: "arrow.up.forward.app")
+                    }
+                }
+
+                Section(
+                    header: Text("SpringBoard Live-HUD"),
+                    footer: Text("Zeigt eine verschiebbare mA/W/°C-Pille unter der Dynamic Island an. Pausiert bei gesperrtem Display automatisch (0 Standby-Wakeups). Wirkt sofort ohne Respring.")
+                ) {
                     Toggle("Live-Strom HUD aktivieren", isOn: $prefs.hudEnabled)
                         .onChange(of: prefs.hudEnabled) { _ in prefs.save() }
 
@@ -47,7 +92,7 @@ struct PowerSaverView: View {
 
                 Section(
                     header: Text("App-Messung"),
-                    footer: Text("Ein längeres Prozess-Messfenster (z. B. 1000 ms) glättet kurze CPU-Spitzen; 500 ms bietet schnelle Live-Updates.")
+                    footer: Text("Powerlog-Daten werden automatisch alle 60s oder beim manuellen Aktualisieren neu geladen.")
                 ) {
                     Toggle("Auto-Refresh in der App", isOn: $telemetry.autoRefresh)
 
@@ -87,29 +132,10 @@ struct PowerSaverView: View {
                     }
                 }
 
-                Section(
-                    header: Text("Stromspar-Engine (Basis für v2)"),
-                    footer: Text("Die IPC-Brücke zum SpringBoard-Tweak (Darwin-Notifications + Shared Plist) ist bereits aktiv. In v2 werden hier echte Stromspar-Module wie ProMotion 60Hz-Cap, Wakeup-Drosselung & Lade-Limit-Hooks angedockt.")
-                ) {
-                    Picker("Aktives Profil", selection: $prefs.powerProfile) {
-                        Text("Diagnose / Ausgeglichen (v1)").tag("balanced")
-                        Text("Eco-Profil (v2 Basis)").tag("eco")
-                        Text("Ultra-Standby (v2 Basis)").tag("ultra")
-                    }
-                    .onChange(of: prefs.powerProfile) { _ in
-                        prefs.save(notifyProfile: true)
-                    }
-
-                    roadmapRow("ProMotion 60/80 Hz Begrenzung (iPhone 14 Pro)", badge: "v2")
-                    roadmapRow("Hintergrund-Daemon & Wakeup-Watchdog", badge: "v2")
-                    roadmapRow("Overnight-Drain Logger & Powerlog-Auswertung", badge: "v2")
-                    roadmapRow("Ladelimit-Steuerung (z. B. 80% Cut-off)", badge: "v2")
-                }
-
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
-                    infoLine("CLI-Nutzung (SSH)", "battmon --pretty --watch 2")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.1.1")
+                    infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.2.0")
                 }
             }
             .navigationTitle("Steuerung")
@@ -118,22 +144,6 @@ struct PowerSaverView: View {
             }
         }
         .navigationViewStyle(.stack)
-    }
-
-    private func roadmapRow(_ title: String, badge: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Spacer()
-            Text(badge)
-                .font(.caption2.weight(.bold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.purple.opacity(0.2))
-                .foregroundColor(.purple)
-                .cornerRadius(4)
-        }
     }
 
     private func infoLine(_ title: String, _ value: String) -> some View {

@@ -13,12 +13,15 @@ struct TelemetrySnapshot: Codable {
     let processes: [ProcessTelemetry]?
     let tweaks: [TweakInfo]?
     let crashes: CrashReport?
+    let standby: StandbySummary?
+    let powerlog: PowerlogSummary?
 }
 
 struct BatteryTelemetry: Codable {
     let available: Bool
     let error: String?
     let lowPowerMode: Bool?
+    let alwaysOnDisplay: Bool?
     let thermalPressureLevel: Int?
     let thermalPressure: String?
 
@@ -219,8 +222,73 @@ struct CrashEntry: Codable, Identifiable {
     let isCrashLoop: Bool
     let latestTimestamp: Double
     let latestFile: String
+    let exceptionType: String?
+    let terminationReason: String?
+    let suspectTweaks: [String]?
+    let topFrames: [String]?
 
     var id: String { processName }
+}
+
+struct StandbySummary: Codable {
+    let sessionCount: Int
+    let totalStandbyMinutes: Double
+    let avgStandbyMA: Double
+    let avgPercentPerHour: Double
+    let avgStandbyMALpm: Double?
+    let avgStandbyMANormal: Double?
+    let sessions: [StandbySession]
+}
+
+struct StandbySession: Codable, Identifiable {
+    let startTimestamp: Double
+    let endTimestamp: Double
+    let durationSec: Double
+    let startPercent: Int
+    let endPercent: Int
+    let deltaPercent: Int
+    let deltaMAh: Double
+    let avgStandbyMA: Double
+    let percentPerHour: Double
+    let startTempC: Double
+    let endTempC: Double
+    let standbyLpmUsed: Bool
+
+    var id: Double { startTimestamp }
+}
+
+struct PowerlogSummary: Codable {
+    let available: Bool
+    let error: String?
+    let path: String?
+    let totalEnergy24h: Double?
+    let subsystems: [PowerlogSubsystem]?
+    let topNodes: [PowerlogNode]?
+    let batteryCurve24h: [PowerlogBatteryPoint]?
+}
+
+struct PowerlogSubsystem: Codable, Identifiable {
+    let name: String
+    let energy: Double
+    let percent: Double
+
+    var id: String { name }
+}
+
+struct PowerlogNode: Codable, Identifiable {
+    let name: String
+    let energy: Double
+    let percent: Double
+
+    var id: String { name }
+}
+
+struct PowerlogBatteryPoint: Codable, Identifiable {
+    let hoursAgo: Double
+    let level: Double
+    let charging: Bool
+
+    var id: Double { hoursAgo }
 }
 
 struct LiveHistoryPoint: Identifiable {

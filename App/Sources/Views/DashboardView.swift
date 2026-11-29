@@ -17,6 +17,10 @@ struct DashboardView: View {
                             sparklineCard
                         }
                         findingsSection
+                        standbyCard(telemetry.snapshot?.standby)
+                        if let pl = telemetry.activePowerlog {
+                            powerlogCard(pl)
+                        }
                         batteryHealthCard(bat)
                         if let adapter = bat.adapter, (bat.externalConnected == true) {
                             adapterCard(adapter)
@@ -28,7 +32,7 @@ struct DashboardView: View {
                         VStack(spacing: 12) {
                             ProgressView()
                                 .scaleEffect(1.2)
-                            Text("Lese IOKit-Akkuwerte & Prozess-Telemetrie…")
+                            Text("Lese IOKit-Akkuwerte, Powerlog & Prozesse…")
                                 .font(.subheadline)
                                 .foregroundColor(.secondary)
                         }
@@ -64,7 +68,7 @@ struct DashboardView: View {
                         }
 
                         Button {
-                            Task { await telemetry.refreshNow() }
+                            Task { await telemetry.refreshNow(forcePowerlog: true) }
                         } label: {
                             if telemetry.isLoading {
                                 ProgressView()
@@ -163,7 +167,7 @@ struct DashboardView: View {
 
             if let updated = telemetry.lastUpdated {
                 HStack {
-                    Text("Ø Strom: \(bat.averageAmperageMA ?? ma) mA")
+                    Text("Ø Strom: \(bat.averageAmperageMA ?? ma) mA · \(UIScreen.main.maximumFramesPerSecond) Hz")
                     Spacer()
                     Text("Stand: \(updated, style: .time)")
                 }
@@ -243,6 +247,180 @@ struct DashboardView: View {
         }
     }
 
+    private func standbyCard(_ standby: StandbySummary?) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "moon.zzz.fill")
+                    .foregroundColor(.indigo)
+                Text("Standby-Drain (Screen-Off)")
+                    .font(.headline)
+                Spacer()
+                if let st = standby, st.sessionCount > 0 {
+                    Text("\(st.sessionCount) Phasen")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if let st = standby, st.sessionCount > 0 {
+                let maColor: Color = st.avgStandbyMA >= 60 ? .red : (st.avgStandbyMA >= 38 ? .orange : .green)
+                HStack(spacing: 0) {
+                    metricPill(title: "Ø Standby-Strom", value: String(format: "-%.0f mA", st.avgStandbyMA), color: maColor)
+                    metricPill(title: "Verlust / Std.", value: String(format: "%.2f %%/h", st.avgPercentPerHour), color: maColor)
+                    metricPill(title: "Gemessen", value: formatMinutes(st.totalStandbyMinutes), color: .primary)
+                }
+
+                if let lpmMA = st.avgStandbyMALpm, let normMA = st.avgStandbyMANormal {
+                    HStack {
+                        Text("A/B Vergleich:")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text("Mit Auto-LPM: -\(Int(lpmMA)) mA · Ohne: -\(Int(normMA)) mA")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundColor(lpmMA < normMA ? .green : .orange)
+                    }
+                    .padding(8)
+                    .background(Color.indigo.opacity(0.14))
+                    .cornerRadius(8)
+                }
+
+                Divider().opacity(0.25)
+
+                ForEach(st.sessions.prefix(4)) { s in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(formatDuration(s.durationSec))
+                                    .font(.caption.weight(.semibold))
+                                if s.standbyLpmUsed {
+                                    Text("LPM")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.yellow.opacity(0.22))
+                                        .foregroundColor(.yellow)
+                                        .cornerRadius(4)
+                                }
+                            }
+                            Text("\(s.startPercent)% → \(s.endPercent)% (-\(Int(s.deltaMAh)) mAh)")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(String(format: "-%.0f mA", s.avgStandbyMA))
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundColor(s.avgStandbyMA >= 60 ? .red : (s.avgStandbyMA >= 38 ? .orange : .green))
+                            Text(String(format: "%.1f %%/h", s.percentPerHour))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            } else {
+                Text("Noch keine abgeschlossene Standby-Phase aufgezeichnet. Sperre das iPhone mind. 1 Minute ohne Ladekabel — BatteryPulse misst danach mit 0 Standby-Wakeups deinen echten Screen-Off-Strom.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(16)
+        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .cornerRadius(16)
+    }
+
+    private func powerlogCard(_ pl: PowerlogSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "chart.bar.doc.horizontal.fill")
+                    .foregroundColor(.cyan)
+                Text("Apple Powerlog (24h)")
+                    .font(.headline)
+                Spacer()
+                if let ts = telemetry.lastPowerlogFetch {
+                    Text(ts, style: .time)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if !pl.available {
+                Text(pl.error ?? "Powerlog aktuell nicht lesbar.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                if let curve = pl.batteryCurve24h, curve.count >= 2 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Akku-Verlauf (letzte 24h)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        PowerlogCurveView(points: curve)
+                            .frame(height: 68)
+                    }
+                }
+
+                if let subs = pl.subsystems, !subs.isEmpty {
+                    Divider().opacity(0.25)
+                    Text("Hardware-Subsysteme (Anteil 24h)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
+                    ForEach(subs.prefix(6)) { sub in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(sub.name)
+                                    .font(.caption)
+                                Spacer()
+                                Text(String(format: "%.1f%%", sub.percent))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                            }
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.gray.opacity(0.2))
+                                    Capsule()
+                                        .fill(subsystemColor(sub.name))
+                                        .frame(width: geo.size.width * CGFloat(min(1.0, max(0.02, sub.percent / 100.0))))
+                                }
+                            }
+                            .frame(height: 5)
+                        }
+                    }
+                }
+
+                if let nodes = pl.topNodes, !nodes.isEmpty {
+                    Divider().opacity(0.25)
+                    Text("Top 24h Apps & Daemons")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.secondary)
+                    ForEach(nodes.prefix(8)) { node in
+                        HStack {
+                            Text(node.name)
+                                .font(.caption)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(String(format: "%.1f%%", node.percent))
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundColor(node.percent >= 15 ? .orange : .primary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .cornerRadius(16)
+    }
+
+    private func subsystemColor(_ name: String) -> Color {
+        let lower = name.lowercased()
+        if lower.contains("display") || lower.contains("oled") { return .yellow }
+        if lower.contains("mobilfunk") || lower.contains("5g") || lower.contains("baseband") { return .red }
+        if lower.contains("cpu") || lower.contains("soc") { return .orange }
+        if lower.contains("wlan") || lower.contains("wifi") { return .cyan }
+        if lower.contains("bluetooth") { return .blue }
+        if lower.contains("gps") { return .green }
+        return .purple
+    }
+
     private func batteryHealthCard(_ bat: BatteryTelemetry) -> some View {
         let design = bat.designCapacityMAh ?? 0
         let nominal = bat.nominalCapacityMAh ?? 0
@@ -263,6 +441,9 @@ struct DashboardView: View {
             infoRow("Echte Roh-Max-Kapazität", "\(rawMax) mAh (\(String(format: "%.1f", bat.rawHealthPercent ?? 0))%)")
             infoRow("Aktuelle Roh-Ladung", "\(rawNow) mAh")
             infoRow("Ladezyklen", "\(bat.cycleCount ?? 0)")
+            if let aod = bat.alwaysOnDisplay {
+                infoRow("Always-On Display", aod ? "Aktiv" : "Aus")
+            }
 
             if let ra = bat.weightedRa {
                 infoRow("Innenwiderstand (WeightedRa)", "\(ra)")
@@ -348,6 +529,21 @@ struct DashboardView: View {
                 .minimumScaleFactor(0.75)
         }
     }
+
+    private func formatDuration(_ sec: Double) -> String {
+        let totalMin = Int(sec / 60.0)
+        let h = totalMin / 60
+        let m = totalMin % 60
+        if h > 0 { return "\(h)h \(m)m Standby" }
+        return "\(m) Min. Standby"
+    }
+
+    private func formatMinutes(_ mins: Double) -> String {
+        if mins >= 60.0 {
+            return String(format: "%.1f Std.", mins / 60.0)
+        }
+        return String(format: "%.0f Min.", mins)
+    }
 }
 
 struct LiveSparklineView: View {
@@ -371,7 +567,6 @@ struct LiveSparklineView: View {
             let lineColor: Color = (values.last ?? 0) >= 0 ? .cyan : ((values.last ?? 0) <= -500 ? .orange : .green)
 
             ZStack {
-                // Zero-mA reference line if within visible range
                 if minV < 0 && maxV > 0 {
                     let zeroY = h * (1.0 - CGFloat((0 - minV) / range))
                     Path { p in
@@ -381,7 +576,6 @@ struct LiveSparklineView: View {
                     .stroke(Color.gray.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 }
 
-                // Shaded gradient area
                 if points.count >= 2 {
                     Path { p in
                         p.move(to: CGPoint(x: points.first!.x, y: h))
@@ -399,7 +593,6 @@ struct LiveSparklineView: View {
                         )
                     )
 
-                    // Stroke line
                     Path { p in
                         p.move(to: points[0])
                         for pt in points.dropFirst() {
@@ -407,6 +600,54 @@ struct LiveSparklineView: View {
                         }
                     }
                     .stroke(lineColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                }
+            }
+        }
+    }
+}
+
+struct PowerlogCurveView: View {
+    let points: [PowerlogBatteryPoint]
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let sorted = points.sorted { $0.hoursAgo > $1.hoursAgo }
+            let coords: [CGPoint] = sorted.map { pt in
+                let xFrac = max(0.0, min(1.0, (24.0 - pt.hoursAgo) / 24.0))
+                let yFrac = max(0.0, min(1.0, pt.level / 100.0))
+                return CGPoint(x: w * CGFloat(xFrac), y: h * CGFloat(1.0 - yFrac))
+            }
+
+            ZStack {
+                // 50% reference line
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: h * 0.5))
+                    p.addLine(to: CGPoint(x: w, y: h * 0.5))
+                }
+                .stroke(Color.gray.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                if coords.count >= 2 {
+                    Path { p in
+                        p.move(to: CGPoint(x: coords.first!.x, y: h))
+                        for c in coords { p.addLine(to: c) }
+                        p.addLine(to: CGPoint(x: coords.last!.x, y: h))
+                        p.closeSubpath()
+                    }
+                    .fill(
+                        LinearGradient(
+                            gradient: Gradient(colors: [Color.cyan.opacity(0.28), Color.cyan.opacity(0.02)]),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                    Path { p in
+                        p.move(to: coords[0])
+                        for c in coords.dropFirst() { p.addLine(to: c) }
+                    }
+                    .stroke(Color.cyan, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
                 }
             }
         }

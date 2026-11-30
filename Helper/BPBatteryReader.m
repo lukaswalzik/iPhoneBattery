@@ -119,8 +119,14 @@ static NSString *BPThermalPressureString(uint64_t level) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
 
     BOOL available = (props != nil);
-    out[@"available"] = @(available);
-    out[@"lowPowerMode"] = @([NSProcessInfo processInfo].isLowPowerModeEnabled);
+    out[@"available"] = available ? @YES : @NO;
+    out[@"lowPowerMode"] = [NSProcessInfo processInfo].isLowPowerModeEnabled ? @YES : @NO;
+
+    // Detect iPhone 14 Pro Always-On Display setting
+    NSDictionary *sbPrefs = [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.apple.springboard.plist"];
+    if (sbPrefs[@"SBEnableAlwaysOn"] != nil) {
+        out[@"alwaysOnDisplay"] = [sbPrefs[@"SBEnableAlwaysOn"] boolValue] ? @YES : @NO;
+    }
 
     uint64_t thermalLevel = [self readThermalPressureLevel];
     out[@"thermalPressureLevel"] = @(thermalLevel);
@@ -183,10 +189,10 @@ static NSString *BPThermalPressureString(uint64_t level) {
     out[@"rawCurrentCapacityMAh"] = @(rawCurrentCapacity);
     out[@"nominalHealthPercent"] = @(round(nominalHealthPct * 10.0) / 10.0);
     out[@"rawHealthPercent"] = @(round(rawHealthPct * 10.0) / 10.0);
-    out[@"isCharging"] = @(isCharging);
-    out[@"externalConnected"] = @(externalConnected);
-    out[@"fullyCharged"] = @(fullyCharged);
-    out[@"atCriticalLevel"] = @(atCriticalLevel);
+    out[@"isCharging"] = isCharging ? @YES : @NO;
+    out[@"externalConnected"] = externalConnected ? @YES : @NO;
+    out[@"fullyCharged"] = fullyCharged ? @YES : @NO;
+    out[@"atCriticalLevel"] = atCriticalLevel ? @YES : @NO;
 
     // Optional Gas Gauge / Cell / Impedance Diagnostics
     if ([batteryData[@"CellVoltage"] isKindOfClass:[NSArray class]]) {
@@ -201,15 +207,22 @@ static NSString *BPThermalPressureString(uint64_t level) {
 
     id weightedRa = batteryData[@"WeightedRa"];
     if ([weightedRa isKindOfClass:[NSArray class]] && [(NSArray *)weightedRa count] > 0) {
-        out[@"weightedRa"] = @([[(NSArray *)weightedRa firstObject] integerValue]);
+        id first = [(NSArray *)weightedRa firstObject];
+        if ([first isKindOfClass:[NSNumber class]]) {
+            out[@"weightedRa"] = @([first integerValue]);
+        }
     } else if ([weightedRa isKindOfClass:[NSNumber class]]) {
         out[@"weightedRa"] = @([weightedRa integerValue]);
     }
 
-    if ([batteryData[@"Qmax"] isKindOfClass:[NSArray class]] && [(NSArray *)batteryData[@"Qmax"] count] > 0) {
-        out[@"qmaxMAh"] = @([[(NSArray *)batteryData[@"Qmax"] firstObject] integerValue]);
-    } else if ([batteryData[@"Qmax"] isKindOfClass:[NSNumber class]]) {
-        out[@"qmaxMAh"] = @([batteryData[@"Qmax"] integerValue]);
+    id qmaxObj = batteryData[@"Qmax"];
+    if ([qmaxObj isKindOfClass:[NSArray class]] && [(NSArray *)qmaxObj count] > 0) {
+        id first = [(NSArray *)qmaxObj firstObject];
+        if ([first isKindOfClass:[NSNumber class]]) {
+            out[@"qmaxMAh"] = @([first integerValue]);
+        }
+    } else if ([qmaxObj isKindOfClass:[NSNumber class]]) {
+        out[@"qmaxMAh"] = @([qmaxObj integerValue]);
     }
 
     if ([batteryData[@"Serial"] isKindOfClass:[NSString class]]) {
@@ -218,7 +231,7 @@ static NSString *BPThermalPressureString(uint64_t level) {
         out[@"serial"] = props[@"Serial"];
     }
 
-    if (batteryData[@"ChemID"]) {
+    if ([batteryData[@"ChemID"] isKindOfClass:[NSNumber class]]) {
         out[@"chemID"] = [NSString stringWithFormat:@"0x%llX",
                           (unsigned long long)[batteryData[@"ChemID"] unsignedLongLongValue]];
     }
@@ -226,30 +239,30 @@ static NSString *BPThermalPressureString(uint64_t level) {
     // Adapter details when connected
     if (adapterDetails.count > 0) {
         NSMutableDictionary *adapter = [NSMutableDictionary dictionary];
-        if (adapterDetails[@"Watts"])          adapter[@"watts"] = @([adapterDetails[@"Watts"] integerValue]);
-        if (adapterDetails[@"Current"])        adapter[@"currentMA"] = @([adapterDetails[@"Current"] integerValue]);
-        if (adapterDetails[@"AdapterVoltage"]) adapter[@"voltageMV"] = @([adapterDetails[@"AdapterVoltage"] integerValue]);
+        if ([adapterDetails[@"Watts"] isKindOfClass:[NSNumber class]])          adapter[@"watts"] = @([adapterDetails[@"Watts"] integerValue]);
+        if ([adapterDetails[@"Current"] isKindOfClass:[NSNumber class]])        adapter[@"currentMA"] = @([adapterDetails[@"Current"] integerValue]);
+        if ([adapterDetails[@"AdapterVoltage"] isKindOfClass:[NSNumber class]]) adapter[@"voltageMV"] = @([adapterDetails[@"AdapterVoltage"] integerValue]);
         if ([adapterDetails[@"Name"] isKindOfClass:[NSString class]]) {
             adapter[@"name"] = adapterDetails[@"Name"];
         }
         if ([adapterDetails[@"Description"] isKindOfClass:[NSString class]]) {
             adapter[@"description"] = adapterDetails[@"Description"];
         }
-        if (adapterDetails[@"IsWireless"])     adapter[@"isWireless"] = @(BPBoolValue(adapterDetails[@"IsWireless"]));
+        if ([adapterDetails[@"IsWireless"] isKindOfClass:[NSNumber class]])     adapter[@"isWireless"] = BPBoolValue(adapterDetails[@"IsWireless"]) ? @YES : @NO;
         out[@"adapter"] = adapter;
     }
 
     // Lifetime diagnostics (useful to evaluate newly replaced battery!)
     if (lifetimeData.count > 0) {
         NSMutableDictionary *life = [NSMutableDictionary dictionary];
-        if (lifetimeData[@"MaximumTemperature"])      life[@"maxTempC"] = @([lifetimeData[@"MaximumTemperature"] doubleValue]);
-        if (lifetimeData[@"MinimumTemperature"])      life[@"minTempC"] = @([lifetimeData[@"MinimumTemperature"] doubleValue]);
-        if (lifetimeData[@"AverageTemperature"])      life[@"avgTempC"] = @([lifetimeData[@"AverageTemperature"] doubleValue]);
-        if (lifetimeData[@"TotalOperatingTime"])      life[@"totalOperatingHours"] = @([lifetimeData[@"TotalOperatingTime"] integerValue]);
-        if (lifetimeData[@"MaximumChargeCurrent"])    life[@"maxChargeCurrentMA"] = @(BPSignedInt64(lifetimeData[@"MaximumChargeCurrent"], 0));
-        if (lifetimeData[@"MaximumDischargeCurrent"]) life[@"maxDischargeCurrentMA"] = @(BPSignedInt64(lifetimeData[@"MaximumDischargeCurrent"], 0));
-        if (lifetimeData[@"MaximumPackVoltage"])      life[@"maxPackVoltageMV"] = @([lifetimeData[@"MaximumPackVoltage"] integerValue]);
-        if (lifetimeData[@"MinimumPackVoltage"])      life[@"minPackVoltageMV"] = @([lifetimeData[@"MinimumPackVoltage"] integerValue]);
+        if ([lifetimeData[@"MaximumTemperature"] isKindOfClass:[NSNumber class]])      life[@"maxTempRaw"] = @([lifetimeData[@"MaximumTemperature"] doubleValue]);
+        if ([lifetimeData[@"MinimumTemperature"] isKindOfClass:[NSNumber class]])      life[@"minTempRaw"] = @([lifetimeData[@"MinimumTemperature"] doubleValue]);
+        if ([lifetimeData[@"AverageTemperature"] isKindOfClass:[NSNumber class]])      life[@"avgTempRaw"] = @([lifetimeData[@"AverageTemperature"] doubleValue]);
+        if ([lifetimeData[@"TotalOperatingTime"] isKindOfClass:[NSNumber class]])      life[@"totalOperatingHours"] = @([lifetimeData[@"TotalOperatingTime"] integerValue]);
+        if ([lifetimeData[@"MaximumChargeCurrent"] isKindOfClass:[NSNumber class]])    life[@"maxChargeCurrentMA"] = @(BPSignedInt64(lifetimeData[@"MaximumChargeCurrent"], 0));
+        if ([lifetimeData[@"MaximumDischargeCurrent"] isKindOfClass:[NSNumber class]]) life[@"maxDischargeCurrentMA"] = @(BPSignedInt64(lifetimeData[@"MaximumDischargeCurrent"], 0));
+        if ([lifetimeData[@"MaximumPackVoltage"] isKindOfClass:[NSNumber class]])      life[@"maxPackVoltageMV"] = @([lifetimeData[@"MaximumPackVoltage"] integerValue]);
+        if ([lifetimeData[@"MinimumPackVoltage"] isKindOfClass:[NSNumber class]])      life[@"minPackVoltageMV"] = @([lifetimeData[@"MinimumPackVoltage"] integerValue]);
         out[@"lifetime"] = life;
     }
 

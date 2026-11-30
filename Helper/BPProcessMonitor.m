@@ -296,13 +296,13 @@ static NSMutableDictionary<NSNumber *, NSValue *> *BPCaptureProcessSnapshots(NSU
     if (summaryOut) {
         *summaryOut = @{
             @"totalProcesses": @(results.count),
-            @"sampleDurationMs": @(round(dtSec * 1000.0)),
-            @"totalCpuPercent": @(round(totalCpuPct * 10.0) / 10.0),
-            @"totalWakeupsPerSec": @(round(totalWakeupsPerSec * 10.0) / 10.0),
-            @"totalEnergyMw": @(round(totalEnergyMw * 10.0) / 10.0),
+            @"sampleDurationMs": @(isfinite(dtSec) ? round(dtSec * 1000.0) : 0.0),
+            @"totalCpuPercent": @(isfinite(totalCpuPct) ? round(totalCpuPct * 10.0) / 10.0 : 0.0),
+            @"totalWakeupsPerSec": @(isfinite(totalWakeupsPerSec) ? round(totalWakeupsPerSec * 10.0) / 10.0 : 0.0),
+            @"totalEnergyMw": @(isfinite(totalEnergyMw) ? round(totalEnergyMw * 10.0) / 10.0 : 0.0),
             @"highWakeupProcesses": @(highWakeupCount),
             @"rusageDeniedCount": @(denied2),
-            @"runningAsRoot": @(geteuid() == 0)
+            @"runningAsRoot": (geteuid() == 0) ? @YES : @NO
         };
     }
 

@@ -2,7 +2,13 @@
 
 Akku-, Prozess- & Tweak-Diagnose-Suite für **iPhone 14 Pro / iOS 16.5 mit Dopamine (Rootless Jailbreak)** – mit erweiterbarer SpringBoard-Tweak-Basis für zukünftige Stromspar-Profile (v2).
 
-## Was macht BatteryPulse (v0.1.0)?
+## BatteryPulse 0.3.0
+
+- Der Standby-Mittelwert verwendet Phasen ab 30 Minuten mit verwertbaren Kapazitätswerten und 30–85 % Ladestand an beiden Enden. Kürzere und auffällige Phasen bleiben mit einem Vermerk im Export sichtbar.
+- Auto-LPM kann sich nach rund zwei Minuten Sperrzeit einschalten. Der Vergleich zeigt getrennte Gruppen, wenn BatteryPulse den Stromsparmodus eingeschaltet hat oder er an beiden Messpunkten aus war.
+- Die Prozessliste lässt sich nach kumulierter CPU-Zeit seit Prozessstart sortieren. Die Powerlog-Prozentwerte sind Anteile an den erfassten Daten. Im JSON steht der Zeitpunkt der Powerlog-Abfrage, wenn Daten aus dem Cache stammen.
+
+## Grundfunktionen
 
 Ein einziges Rootless-`.deb`-Paket (`iphoneos-arm64`, Prefix `/var/jb`), das drei sauber getrennte Module kombiniert:
 
@@ -11,12 +17,12 @@ Ein einziges Rootless-`.deb`-Paket (`iphoneos-arm64`, Prefix `/var/jb`), das dre
      - Live Entlade-/Ladestrom in **mA** (korrekt vorzeichenbehaftet), **Watt**, **Spannung (V)**, **Temperatur (°C)** & **Thermal Pressure**
      - Echtzeit-Verlaufsgraph (Live-Sparkline)
      - **Akku-Tausch-Check**: Design-Kapazität vs. Nominale Kapazität vs. echte Roh-Max-Kapazität (`AppleRawMaxCapacity`), Ladezyklen, Innenwiderstand (`WeightedRa`), `Qmax`, Zellspannungen, BMS-Lebenszeitdaten & Netzteil-Details
-     - Automatische Diagnose-Hinweise (z. B. hoher Entladestrom, verdächtige Roh-Kapazität, Crash-Looping Daemons, Wakeup-Fresser)
+     - Automatische Diagnose-Hinweise (z. B. hoher Entladestrom, verdächtige Roh-Kapazität, Crash-Looping Daemons, Prozesse mit vielen Wakeups)
    - **Prozess- & Wakeup-Monitor (Root via `battmon`)**:
-     - Misst über ein duales Snapshot-Fenster (`proc_pid_rusage` / `rusage_info_v4` + `mach_timebase_info`): **CPU %** (User/System/Background-QoS), **Idle- & Interrupt-Wakeups/s**, **A16-Energie-Accounting (mW)**, **Disk I/O** und **RAM (`phys_footprint`)**
+     - Misst über ein duales Snapshot-Fenster (`proc_pid_rusage` / `rusage_info_v4` + `mach_timebase_info`): **CPU %** (User/System/Background-QoS), **Idle- & Interrupt-Wakeups/s**, **verrechnete Energie (mW)**, **Disk I/O** und **RAM (`phys_footprint`)**
      - **Crash-Loop-Detektor**: Durchsucht `CrashReporter` (letzte 24h) nach wiederholt abstürzenden Daemons & Jetsam-Spitzen
    - **Dopamine Tweak-Inspektor**:
-     - Liest `/var/jb/Library/MobileSubstrate/DynamicLibraries` (`.dylib` + `.disabled` + Filter-`.plist`), klassifiziert die Injektions-Reichweite (`SpringBoard`, `Global UIKit`, `System-weit`, `Daemon`, `App`) und korreliert Tweaks direkt mit den aktuell aktiven/akkuhungrigen Prozessen
+     - Liest `/var/jb/Library/MobileSubstrate/DynamicLibraries` (`.dylib` + `.disabled` + Filter-`.plist`), klassifiziert die Injektions-Reichweite (`SpringBoard`, `Global UIKit`, `System-weit`, `Daemon`, `App`) und gleicht ihre Filter mit laufenden Prozessen ab
    - **Export & Steuerung**:
      - Text-Bericht kopieren oder vollständigen JSON-Dump über das iOS Share Sheet teilen
      - Steuerung des SpringBoard Live-HUD ohne Respring (Darwin Notifications + Shared Plist)
@@ -32,7 +38,7 @@ Ein einziges Rootless-`.deb`-Paket (`iphoneos-arm64`, Prefix `/var/jb`), das dre
      ```
 
 3. **Erweiterbare SpringBoard-Tweak-Basis (`BatteryPulseTweak.dylib`, `arm64 + arm64e`)**
-   - Standardmäßig **0 Standby-Overhead** (Live-HUD ist standardmäßig aus; wenn aktiv, pausiert der Timer automatisch über `com.apple.springboard.lockstate` sobald das iPhone gesperrt wird)
+   - Das Live-HUD pausiert beim Sperren und ist standardmäßig ausgeschaltet
    - Optionales, verschiebbares Live-HUD (`-215 mA · 0.8W · 31°C`) unterhalb der Dynamic Island
    - Vorbereitete IPC-Brücke (`BPTweakController.applyPowerProfileHooks`) für kommende **v2 Stromspar-Module** (z. B. ProMotion 60/80Hz Cap, Wakeup-/Daemon-Regeln, Overnight-Logger, Ladelimit)
 

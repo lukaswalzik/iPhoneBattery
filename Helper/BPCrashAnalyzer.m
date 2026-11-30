@@ -222,6 +222,8 @@ static NSDictionary<NSString *, id> *BPParseCrashFileDetails(NSString *fullPath)
                 [file hasPrefix:@"General-"] ||
                 [file hasPrefix:@"CoreTime-"] ||
                 [file hasPrefix:@"DifferentialPrivacy-"] ||
+                [file hasPrefix:@"ResetCounter-"] ||
+                [file hasPrefix:@"LowBatteryLog-"] ||
                 [file hasPrefix:@"SiriSearchFeedback-"]) {
                 continue;
             }

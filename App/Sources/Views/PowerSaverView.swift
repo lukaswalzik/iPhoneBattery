@@ -13,8 +13,8 @@ struct PowerSaverView: View {
         NavigationView {
             Form {
                 Section(
-                    header: Text("Aktive Stromspar-Automatik (Tweak v0.2)"),
-                    footer: Text("Auto-LPM im Standby schaltet beim Sperren automatisch Apples Stromsparmodus ein (drosselt assetsd, cloudd, Hintergrund-Wakeups & 5G) und beim Entsperren wieder aus — volle 120 Hz bei Nutzung, maximaler Schutz im Standby.")
+                    header: Text("Aktive Stromspar-Automatik (Tweak v0.3)"),
+                    footer: Text("Auto-LPM schaltet den Stromsparmodus nach etwa zwei Minuten Sperrzeit ohne Ladegerät ein. Beim Entsperren stellt BatteryPulse den vorherigen Zustand wieder her, sofern die Akku-Schwelle keinen Stromsparmodus verlangt.")
                 ) {
                     HStack {
                         Label("Tweak-Status", systemImage: prefs.tweakInstalled ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -37,7 +37,7 @@ struct PowerSaverView: View {
                     }
                     .onChange(of: prefs.autoLpmThreshold) { _ in prefs.save(notifyProfile: true) }
 
-                    Toggle("Standby-Drain aufzeichnen (0 Wakeups)", isOn: $prefs.standbyTrackingEnabled)
+                    Toggle("Standby-Phasen aufzeichnen", isOn: $prefs.standbyTrackingEnabled)
                         .onChange(of: prefs.standbyTrackingEnabled) { _ in prefs.save() }
                 }
 
@@ -124,18 +124,19 @@ struct PowerSaverView: View {
                     }
 
                     Button {
-                        let json = telemetry.rawJSONString.isEmpty ? telemetry.buildTextReport() : telemetry.rawJSONString
+                        guard let json = telemetry.buildJSONReport() else { return }
                         shareItems = [json]
                         showShareSheet = true
                     } label: {
                         Label("Vollständigen JSON-Dump teilen", systemImage: "square.and.arrow.up")
                     }
+                    .disabled(telemetry.rawJSONString.isEmpty)
                 }
 
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.2.0")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.3.0")
                 }
             }
             .navigationTitle("Steuerung")

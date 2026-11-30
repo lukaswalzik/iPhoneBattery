@@ -263,22 +263,27 @@ struct DashboardView: View {
             }
 
             if let st = standby, st.sessionCount > 0 {
-                let maColor: Color = st.avgStandbyMA >= 60 ? .red : (st.avgStandbyMA >= 38 ? .orange : .green)
-                HStack(spacing: 0) {
-                    metricPill(title: "Ø Standby-Strom", value: String(format: "-%.0f mA", st.avgStandbyMA), color: maColor)
-                    metricPill(title: "Verlust / Std.", value: String(format: "%.2f %%/h", st.avgPercentPerHour), color: maColor)
-                    metricPill(title: "Gemessen", value: formatMinutes(st.totalStandbyMinutes), color: .primary)
+                if (st.validSessionCount ?? 0) > 0 {
+                    let maColor: Color = st.avgStandbyMA >= 60 ? .red : (st.avgStandbyMA >= 38 ? .orange : .green)
+                    HStack(spacing: 0) {
+                        metricPill(title: "Ø Entladestrom", value: String(format: "%.0f mA", st.avgStandbyMA), color: maColor)
+                        metricPill(title: "Designkapazität / h", value: String(format: "%.2f %%", st.avgPercentPerHour), color: maColor)
+                        metricPill(title: "Ausgewertet", value: formatMinutes(st.totalStandbyMinutes), color: .primary)
+                    }
                 }
+                Text("\(st.validSessionCount ?? 0) von \(st.sessionCount) Phasen im Mittelwert. Kriterien: ab 30 Min., Akkustand 30–85 % und gültige Kapazitätswerte.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
 
                 if let lpmMA = st.avgStandbyMALpm, let normMA = st.avgStandbyMANormal {
                     HStack {
-                        Text("A/B Vergleich:")
+                        Text("Gruppenmittel")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                         Spacer()
-                        Text("Mit Auto-LPM: -\(Int(lpmMA)) mA · Ohne: -\(Int(normMA)) mA")
+                        Text("Auto-LPM: \(Int(lpmMA)) mA · LPM an beiden Enden aus: \(Int(normMA)) mA")
                             .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundColor(lpmMA < normMA ? .green : .orange)
+                            .foregroundColor(.primary)
                     }
                     .padding(8)
                     .background(Color.indigo.opacity(0.14))
@@ -303,23 +308,24 @@ struct DashboardView: View {
                                         .cornerRadius(4)
                                 }
                             }
-                            Text("\(s.startPercent)% → \(s.endPercent)% (-\(Int(s.deltaMAh)) mAh)")
+                            Text("\(s.startPercent)% → \(s.endPercent)% · Differenz \(Int(s.deltaMAh)) mAh")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
+                            if let reason = standbyExclusionLabel(s.quality) {
+                                Text(reason)
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
                         }
                         Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(String(format: "-%.0f mA", s.avgStandbyMA))
+                        if s.quality == "valid" {
+                            Text(String(format: "%.0f mA", s.avgStandbyMA))
                                 .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundColor(s.avgStandbyMA >= 60 ? .red : (s.avgStandbyMA >= 38 ? .orange : .green))
-                            Text(String(format: "%.1f %%/h", s.percentPerHour))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundColor(.secondary)
                         }
                     }
                 }
             } else {
-                Text("Noch keine abgeschlossene Standby-Phase aufgezeichnet. Sperre das iPhone mind. 1 Minute ohne Ladekabel — BatteryPulse misst danach mit 0 Standby-Wakeups deinen echten Screen-Off-Strom.")
+                Text("Sperre das iPhone ohne Ladekabel. BatteryPulse vergleicht die Akkuwerte beim Sperren und Entsperren.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -327,6 +333,18 @@ struct DashboardView: View {
         .padding(16)
         .background(Color(UIColor.secondarySystemGroupedBackground))
         .cornerRadius(16)
+    }
+
+    private func standbyExclusionLabel(_ quality: String?) -> String? {
+        switch quality {
+        case "valid": return nil
+        case "underFiveMinutes": return "Unter 5 Min."
+        case "underThirtyMinutes": return "Unter 30 Min."
+        case "outsideChargeRange": return "Außerhalb von 30–85 %"
+        case "missingCapacity": return "Kapazitätsmessung fehlt"
+        case "capacityIncrease": return "Kapazität oder Ladestand gestiegen"
+        default: return "Messqualität unbekannt"
+        }
     }
 
     private func powerlogCard(_ pl: PowerlogSummary) -> some View {
@@ -349,9 +367,12 @@ struct DashboardView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
+                Text("Anteile beziehen sich auf die erfasste Energie. Das Fenster endet am jüngsten Eintrag der jeweiligen Tabelle.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
                 if let curve = pl.batteryCurve24h, curve.count >= 2 {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Akku-Verlauf (letzte 24h)")
+                        Text("Akku-Verlauf (bis zu 24 h)")
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                         PowerlogCurveView(points: curve)
@@ -388,7 +409,7 @@ struct DashboardView: View {
 
                 if let nodes = pl.topNodes, !nodes.isEmpty {
                     Divider().opacity(0.25)
-                    Text("Top 24h Apps & Daemons")
+                    Text("Führende Powerlog-Einträge")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.secondary)
                     ForEach(nodes.prefix(8)) { node in

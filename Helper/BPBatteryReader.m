@@ -255,9 +255,9 @@ static NSString *BPThermalPressureString(uint64_t level) {
     // Lifetime diagnostics (useful to evaluate newly replaced battery!)
     if (lifetimeData.count > 0) {
         NSMutableDictionary *life = [NSMutableDictionary dictionary];
-        if ([lifetimeData[@"MaximumTemperature"] isKindOfClass:[NSNumber class]])      life[@"maxTempC"] = @([lifetimeData[@"MaximumTemperature"] doubleValue]);
-        if ([lifetimeData[@"MinimumTemperature"] isKindOfClass:[NSNumber class]])      life[@"minTempC"] = @([lifetimeData[@"MinimumTemperature"] doubleValue]);
-        if ([lifetimeData[@"AverageTemperature"] isKindOfClass:[NSNumber class]])      life[@"avgTempC"] = @([lifetimeData[@"AverageTemperature"] doubleValue]);
+        if ([lifetimeData[@"MaximumTemperature"] isKindOfClass:[NSNumber class]])      life[@"maxTempRaw"] = @([lifetimeData[@"MaximumTemperature"] doubleValue]);
+        if ([lifetimeData[@"MinimumTemperature"] isKindOfClass:[NSNumber class]])      life[@"minTempRaw"] = @([lifetimeData[@"MinimumTemperature"] doubleValue]);
+        if ([lifetimeData[@"AverageTemperature"] isKindOfClass:[NSNumber class]])      life[@"avgTempRaw"] = @([lifetimeData[@"AverageTemperature"] doubleValue]);
         if ([lifetimeData[@"TotalOperatingTime"] isKindOfClass:[NSNumber class]])      life[@"totalOperatingHours"] = @([lifetimeData[@"TotalOperatingTime"] integerValue]);
         if ([lifetimeData[@"MaximumChargeCurrent"] isKindOfClass:[NSNumber class]])    life[@"maxChargeCurrentMA"] = @(BPSignedInt64(lifetimeData[@"MaximumChargeCurrent"], 0));
         if ([lifetimeData[@"MaximumDischargeCurrent"] isKindOfClass:[NSNumber class]]) life[@"maxDischargeCurrentMA"] = @(BPSignedInt64(lifetimeData[@"MaximumDischargeCurrent"], 0));

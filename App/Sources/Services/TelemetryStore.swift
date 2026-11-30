@@ -18,6 +18,7 @@ final class TelemetryStore: ObservableObject {
 
     private var pollingTask: Task<Void, Never>?
     private let maxHistoryPoints = 60
+    private var cachedPowerlogJSON: [String: Any]?
 
     var activePowerlog: PowerlogSummary? {
         snapshot?.powerlog ?? cachedPowerlog
@@ -50,7 +51,7 @@ final class TelemetryStore: ObservableObject {
 
         let result: Result<(TelemetrySnapshot, String), Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let rawData = try BPRootRunner.fetchTelemetryJSON(withSampleMs: sampleMs, limit: 60, includePowerlog: needPowerlog)
+                let rawData = try BPRootRunner.fetchTelemetryJSON(withSampleMs: sampleMs, limit: 0, includePowerlog: needPowerlog)
                 let jsonData: Data
                 if let braceIdx = rawData.firstIndex(of: UInt8(ascii: "{")) {
                     jsonData = rawData.subdata(in: braceIdx..<rawData.endIndex)
@@ -69,8 +70,11 @@ final class TelemetryStore: ObservableObject {
         switch result {
         case .success(let (snap, raw)):
             self.snapshot = snap
-            if let pl = snap.powerlog {
+            if let pl = snap.powerlog,
+               let object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+               let block = object["powerlog"] as? [String: Any] {
                 self.cachedPowerlog = pl
+                self.cachedPowerlogJSON = block
                 self.lastPowerlogFetch = Date()
             }
             self.rawJSONString = raw
@@ -118,11 +122,32 @@ final class TelemetryStore: ObservableObject {
         return error.localizedDescription
     }
 
+    func buildJSONReport() -> String? {
+        guard var export = (try? JSONSerialization.jsonObject(with: Data(rawJSONString.utf8))) as? [String: Any] else {
+            return nil
+        }
+        export["powerlog"] = cachedPowerlogJSON ?? ["available": false, "error": "Powerlog wurde noch nicht abgefragt."]
+        if let lastPowerlogFetch {
+            export["powerlogReadTimestamp"] = lastPowerlogFetch.timeIntervalSince1970
+        }
+        export["stale"] = lastError != nil
+        guard let data = try? JSONSerialization.data(withJSONObject: export, options: [.sortedKeys]) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
     func buildTextReport() -> String {
         guard let snap = snapshot else { return "Keine Telemetrie-Daten vorhanden." }
         var lines: [String] = []
-        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.2.0") ===")
+        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.3.0") ===")
         lines.append("Gerät: \(snap.deviceModel ?? "?") | iOS: \(snap.osVersion ?? "?") | Root: \(snap.runningAsRoot == true ? "Ja" : "Nein")")
+        if let lastUpdated {
+            lines.append("Messung: \(lastUpdated.formatted(date: .abbreviated, time: .standard))")
+        }
+        if lastError != nil {
+            lines.append("Letzte Aktualisierung fehlgeschlagen. Bericht zeigt die vorige Messung.")
+        }
 
         if let b = snap.battery, b.available {
             lines.append("")
@@ -136,22 +161,25 @@ final class TelemetryStore: ObservableObject {
 
         if let st = snap.standby, st.sessionCount > 0 {
             lines.append("")
-            lines.append("[Standby-Drain (Screen-Off)]")
-            lines.append("Phasen: \(st.sessionCount) (\(String(format: "%.0f", st.totalStandbyMinutes)) Min.) | Ø -\(String(format: "%.1f", st.avgStandbyMA)) mA (\(String(format: "%.2f", st.avgPercentPerHour)) %/h)")
+            lines.append("[Standby]")
+            lines.append("Auswertbar: \(st.validSessionCount ?? 0) von \(st.sessionCount) Phasen")
+            if (st.validSessionCount ?? 0) > 0 {
+                lines.append("Ø \(String(format: "%.1f", st.avgStandbyMA)) mA Entladung (\(String(format: "%.2f", st.avgPercentPerHour)) % der Designkapazität pro h)")
+            }
             if let lpmMA = st.avgStandbyMALpm, let normMA = st.avgStandbyMANormal {
-                lines.append("A/B Vergleich: Mit Auto-LPM -\(String(format: "%.1f", lpmMA)) mA vs. Ohne -\(String(format: "%.1f", normMA)) mA")
+                lines.append("Gruppenmittel: Auto-LPM \(String(format: "%.1f", lpmMA)) mA · LPM an beiden Enden aus \(String(format: "%.1f", normMA)) mA")
             }
         }
 
         if let pl = activePowerlog, pl.available {
             lines.append("")
-            lines.append("[Apple Powerlog 24h]")
+            lines.append("[Apple Powerlog · bis zu 24 h an protokollierten Daten]")
             if let subs = pl.subsystems, !subs.isEmpty {
                 let subLine = subs.prefix(6).map { "\($0.name) \(String(format: "%.1f", $0.percent))%" }.joined(separator: " | ")
                 lines.append("Subsysteme: \(subLine)")
             }
             if let nodes = pl.topNodes, !nodes.isEmpty {
-                lines.append("Top 24h Verbraucher:")
+                lines.append("Führende Powerlog-Einträge (Anteil an der erfassten Energie):")
                 for n in nodes.prefix(8) {
                     lines.append("  - \(n.name): \(String(format: "%.1f", n.percent))%")
                 }
@@ -254,7 +282,7 @@ final class TelemetryStore: ObservableObject {
             }
         }
 
-        if let st = snap.standby, st.sessionCount > 0 {
+        if let st = snap.standby, (st.validSessionCount ?? 0) > 0 {
             if st.avgStandbyMA >= 60.0 || st.avgPercentPerHour >= 2.0 {
                 list.append(DiagnosticFinding(
                     severity: .warning,
@@ -300,6 +328,12 @@ final class TelemetryStore: ObservableObject {
             }
         }
 
+        if let powerlog, powerlog.available, let top = powerlog.topNodes?.first {
+            let detail = top.name == "nanotimekitcompaniond"
+                ? "iOS-Dienst für Watch-bezogene Aufgaben. Ein Eintrag allein belegt keine gekoppelte Watch. Anteil an den ausgewerteten Powerlog-Daten."
+                : "Powerlog ordnet diesem Eintrag \(String(format: "%.1f", top.percent)) % der ausgewerteten Energie zu."
+            list.append(DiagnosticFinding(severity: .info, title: "Powerlog: \(top.name)", detail: detail))
+        }
         if list.isEmpty {
             list.append(DiagnosticFinding(
                 severity: .ok,

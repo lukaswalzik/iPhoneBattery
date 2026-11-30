@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <mach/mach.h>
+#import <mach/mach_time.h>
 #import <dlfcn.h>
 #import <notify.h>
 #import "BPTelemetryTypes.h"
@@ -40,6 +41,7 @@ typedef struct {
     int64_t designCapacityMAh;
     BOOL charging;
     BOOL externalConnected;
+    BOOL hasExternalState;
 } BPLiveBatterySample;
 
 static BPLiveBatterySample BPReadQuickBatterySample(void) {
@@ -112,6 +114,7 @@ static BPLiveBatterySample BPReadQuickBatterySample(void) {
     }
     if ([props[@"ExternalConnected"] isKindOfClass:[NSNumber class]]) {
         sample.externalConnected = [props[@"ExternalConnected"] boolValue];
+        sample.hasExternalState = YES;
     }
 
     sample.valid = YES;
@@ -141,13 +144,13 @@ static BOOL BPIsLowPowerModeActive(void) {
     return [NSProcessInfo processInfo].isLowPowerModeEnabled;
 }
 
-static void BPSetLowPowerMode(BOOL enabled) {
+static BOOL BPSetLowPowerMode(BOOL enabled) {
     _CDBatterySaver *saver = BPGetBatterySaver();
     if (!saver || ![saver respondsToSelector:@selector(setPowerMode:error:)]) {
-        return;
+        return NO;
     }
     NSError *err = nil;
-    [saver setPowerMode:(enabled ? 1 : 0) error:&err];
+    return [saver setPowerMode:(enabled ? 1 : 0) error:&err];
 }
 
 static void BPApplyReduceMotion(BOOL enabled) {
@@ -202,6 +205,8 @@ static void BPApplyReduceMotion(BOOL enabled) {
 // Lock-session state (zero-overhead standby measurement + LPM restore)
 @property (nonatomic, assign) BOOL hasLockSnapshot;
 @property (nonatomic, assign) NSTimeInterval lockTimestamp;
+@property (nonatomic, assign) uint64_t lockUptime;
+@property (nonatomic, strong) NSTimer *autoLpmTimer;
 @property (nonatomic, assign) BPLiveBatterySample lockSample;
 @property (nonatomic, assign) BOOL lpmWasEnabledBeforeLock;
 @property (nonatomic, assign) BOOL lpmManagedByStandby;
@@ -293,6 +298,10 @@ static void BPApplyReduceMotion(BOOL enabled) {
     self.powerProfile = profile;
 
     self.autoLpmOnLock = [prefs[BP_PREF_AUTO_LPM_ON_LOCK] boolValue];
+    if (!self.autoLpmOnLock) {
+        [self.autoLpmTimer invalidate];
+        self.autoLpmTimer = nil;
+    }
     self.autoLpmThreshold = [prefs[BP_PREF_AUTO_LPM_THRESHOLD] integerValue];
     self.reduceMotionEnabled = [prefs[BP_PREF_REDUCE_MOTION] boolValue];
 
@@ -323,55 +332,80 @@ static void BPApplyReduceMotion(BOOL enabled) {
 
 - (void)handleDeviceLocked {
     BPLiveBatterySample sample = BPReadQuickBatterySample();
-    if (sample.valid) {
-        self.lockSample = sample;
-        self.lockTimestamp = [[NSDate date] timeIntervalSince1970];
-        self.hasLockSnapshot = YES;
-    } else {
-        self.hasLockSnapshot = NO;
-    }
-
-    // Auto-LPM in Standby (while locked & unplugged)
+    self.lockSample = sample;
+    self.lockTimestamp = [[NSDate date] timeIntervalSince1970];
+    self.lockUptime = mach_continuous_time();
+    self.hasLockSnapshot = sample.valid && sample.hasExternalState && !sample.externalConnected;
+    self.lpmWasEnabledBeforeLock = BPIsLowPowerModeActive();
     self.lpmManagedByStandby = NO;
-    if (self.autoLpmOnLock && sample.valid && !sample.externalConnected) {
-        BOOL alreadyOn = BPIsLowPowerModeActive();
-        self.lpmWasEnabledBeforeLock = alreadyOn;
-        if (!alreadyOn) {
-            BPSetLowPowerMode(YES);
-            self.lpmManagedByStandby = YES;
-        }
+
+    [self.autoLpmTimer invalidate];
+    self.autoLpmTimer = nil;
+    if (self.autoLpmOnLock && self.hasLockSnapshot && !self.lpmWasEnabledBeforeLock) {
+        self.autoLpmTimer = [NSTimer scheduledTimerWithTimeInterval:120.0
+                                                            target:self
+                                                          selector:@selector(enableStandbyLPM:)
+                                                          userInfo:nil
+                                                           repeats:NO];
+    }
+}
+
+- (void)enableStandbyLPM:(NSTimer *)timer {
+    if (self.autoLpmTimer != timer) return;
+    self.autoLpmTimer = nil;
+    if (!self.deviceLocked || !self.autoLpmOnLock || BPIsLowPowerModeActive()) return;
+
+    BPLiveBatterySample sample = BPReadQuickBatterySample();
+    if (sample.valid && sample.hasExternalState && !sample.externalConnected) {
+        self.lpmManagedByStandby = BPSetLowPowerMode(YES);
     }
 }
 
 - (void)handleDeviceUnlocked {
+    [self.autoLpmTimer invalidate];
+    self.autoLpmTimer = nil;
+
     BPLiveBatterySample unlockSample = BPReadQuickBatterySample();
     NSTimeInterval unlockTimestamp = [[NSDate date] timeIntervalSince1970];
-    BOOL usedStandbyLpm = self.lpmManagedByStandby;
+    BOOL lpmAtUnlock = BPIsLowPowerModeActive();
+    NSString *lpmState = @"mixedOrManual";
+    if (self.lpmManagedByStandby && lpmAtUnlock) {
+        lpmState = @"auto";
+    } else if (!self.lpmManagedByStandby && !self.lpmWasEnabledBeforeLock && !lpmAtUnlock) {
+        lpmState = @"offAtEndpoints";
+    }
 
-    // Record completed standby drain session (zero standby overhead!)
-    if (self.standbyTrackingEnabled && self.hasLockSnapshot && unlockSample.valid) {
-        NSTimeInterval durationSec = unlockTimestamp - self.lockTimestamp;
-        BOOL unpluggedWholeTime = (!self.lockSample.externalConnected && !unlockSample.externalConnected);
-        if (unpluggedWholeTime && durationSec >= 60.0) {
-            [self appendStandbySessionFrom:self.lockSample
-                                 lockTime:self.lockTimestamp
-                                       to:unlockSample
-                               unlockTime:unlockTimestamp
-                              durationSec:durationSec
-                           standbyLpmUsed:usedStandbyLpm];
+    if (self.standbyTrackingEnabled && self.hasLockSnapshot &&
+        unlockSample.valid && unlockSample.hasExternalState && !unlockSample.externalConnected) {
+        mach_timebase_info_data_t timebase = {0};
+        if (mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom != 0) {
+            double durationSec = (double)(mach_continuous_time() - self.lockUptime)
+                               * (double)timebase.numer / (double)timebase.denom / 1e9;
+            if (durationSec >= 60.0) {
+                [self appendStandbySessionFrom:self.lockSample
+                                     lockTime:self.lockTimestamp
+                                           to:unlockSample
+                                   unlockTime:unlockTimestamp
+                                  durationSec:durationSec
+                               standbyLpmUsed:self.lpmManagedByStandby
+                                    lpmState:lpmState];
+            }
         }
     }
     self.hasLockSnapshot = NO;
 
-    // Restore LPM cleanly on unlock if we turned it on solely for standby
     if (self.lpmManagedByStandby) {
         self.lpmManagedByStandby = NO;
         BOOL shouldStayOnForThreshold = (self.autoLpmThreshold > 0 &&
-                                         unlockSample.valid &&
-                                         !unlockSample.externalConnected &&
+                                         unlockSample.valid && unlockSample.hasExternalState &&
+                                         !unlockSample.externalConnected && unlockSample.percent > 0 &&
                                          unlockSample.percent <= self.autoLpmThreshold);
-        if (!self.lpmWasEnabledBeforeLock && !shouldStayOnForThreshold) {
-            BPSetLowPowerMode(NO);
+        if (!self.lpmWasEnabledBeforeLock && lpmAtUnlock) {
+            if (shouldStayOnForThreshold) {
+                self.lpmManagedByThreshold = YES;
+            } else {
+                BPSetLowPowerMode(NO);
+            }
         }
     }
 
@@ -392,8 +426,7 @@ static void BPApplyReduceMotion(BOOL enabled) {
 
     if (!sample.externalConnected && sample.percent > 0 && sample.percent <= self.autoLpmThreshold) {
         if (!BPIsLowPowerModeActive()) {
-            BPSetLowPowerMode(YES);
-            self.lpmManagedByThreshold = YES;
+            self.lpmManagedByThreshold = BPSetLowPowerMode(YES);
         }
     } else if (self.lpmManagedByThreshold && (sample.externalConnected || sample.percent >= self.autoLpmThreshold + 5)) {
         BPSetLowPowerMode(NO);
@@ -406,17 +439,15 @@ static void BPApplyReduceMotion(BOOL enabled) {
                               to:(BPLiveBatterySample)unlockS
                       unlockTime:(NSTimeInterval)unlockT
                      durationSec:(NSTimeInterval)durationSec
-                  standbyLpmUsed:(BOOL)standbyLpmUsed {
+                  standbyLpmUsed:(BOOL)standbyLpmUsed
+                         lpmState:(NSString *)lpmState {
     int64_t deltaMAh = lockS.rawCurrentMAh - unlockS.rawCurrentMAh;
     int64_t deltaPercent = lockS.percent - unlockS.percent;
     double avgStandbyMA = ((double)deltaMAh * 3600.0) / durationSec;
     double designMAh = (double)(lockS.designCapacityMAh > 0 ? lockS.designCapacityMAh : 3181);
     double pctPerHour = ((double)deltaMAh / designMAh) * 100.0 * (3600.0 / durationSec);
 
-    // Filter out obvious sensor glitches (e.g. negative > 100 mAh rebound without charger)
-    if (deltaMAh < -100) return;
-
-    NSDictionary *session = @{
+     NSDictionary *session = @{
         @"startTimestamp": @(round(lockT)),
         @"endTimestamp": @(round(unlockT)),
         @"durationSec": @(round(durationSec)),
@@ -430,10 +461,17 @@ static void BPApplyReduceMotion(BOOL enabled) {
         @"percentPerHour": @(round(pctPerHour * 100.0) / 100.0),
         @"startTempC": @(round(lockS.tempC * 10.0) / 10.0),
         @"endTempC": @(round(unlockS.tempC * 10.0) / 10.0),
-        @"standbyLpmUsed": standbyLpmUsed ? @YES : @NO
+        @"designCapacityMAh": @(designMAh),
+        @"standbyLpmUsed": standbyLpmUsed ? @YES : @NO,
+        @"lpmState": lpmState
     };
 
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    static dispatch_queue_t logQueue;
+    static dispatch_once_t queueToken;
+    dispatch_once(&queueToken, ^{
+        logQueue = dispatch_queue_create("com.lukaswalzik.batterypulse.standby", DISPATCH_QUEUE_SERIAL);
+    });
+    dispatch_async(logQueue, ^{
         NSString *logPath = BPStandbyLogPath();
         NSString *dir = [logPath stringByDeletingLastPathComponent];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];

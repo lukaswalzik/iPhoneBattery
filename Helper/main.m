@@ -136,24 +136,27 @@ static void BPPrintHumanReadable(NSDictionary *snap) {
     NSDictionary *standby = snap[@"standby"];
     if (standby && [standby[@"sessionCount"] integerValue] > 0) {
         printf("\n[Standby Drain (Screen-Off)]\n");
-        printf("  Sessions: %ld (%.0f min total) | Avg: %.1f mA (%.2f %%/h)\n",
-               (long)[standby[@"sessionCount"] integerValue],
-               [standby[@"totalStandbyMinutes"] doubleValue],
-               [standby[@"avgStandbyMA"] doubleValue],
-               [standby[@"avgPercentPerHour"] doubleValue]);
+        long validCount = (long)[standby[@"validSessionCount"] integerValue];
+        printf("  Eligible sessions: %ld / %ld\n", validCount, (long)[standby[@"sessionCount"] integerValue]);
+        if (validCount > 0) {
+            printf("  Avg discharge: %.1f mA over %.0f min (%.2f %% of design capacity/h)\n",
+                   [standby[@"avgStandbyMA"] doubleValue],
+                   [standby[@"totalStandbyMinutes"] doubleValue],
+                   [standby[@"avgPercentPerHour"] doubleValue]);
+        }
     }
 
     NSDictionary *pl = snap[@"powerlog"];
     if (pl && [pl[@"available"] boolValue]) {
         NSArray *subs = pl[@"subsystems"];
         NSArray *nodes = pl[@"topNodes"];
-        printf("\n[Apple Powerlog 24h Breakdown]\n");
+        printf("\n[Apple Powerlog - recorded energy shares]\n");
         for (NSUInteger i = 0; i < MIN(subs.count, (NSUInteger)6); i++) {
             NSDictionary *s = subs[i];
             printf("  Subsystem %-20s %5.1f%%\n", [s[@"name"] UTF8String], [s[@"percent"] doubleValue]);
         }
         if (nodes.count > 0) {
-            printf("  Top 24h Apps/Daemons:\n");
+            printf("  Top Powerlog entries:\n");
             for (NSUInteger i = 0; i < MIN(nodes.count, (NSUInteger)8); i++) {
                 NSDictionary *n = nodes[i];
                 printf("    - %-28s %5.1f%%\n", [n[@"name"] UTF8String], [n[@"percent"] doubleValue]);

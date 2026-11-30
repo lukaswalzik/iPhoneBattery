@@ -7,6 +7,7 @@ struct ProcessesView: View {
     enum SortMode: String, CaseIterable, Identifiable {
         case drain = "Drain"
         case cpu = "CPU %"
+        case cpuTime = "CPU-Zeit"
         case wakeups = "Wakeups"
         case ram = "RAM"
         var id: String { rawValue }
@@ -37,6 +38,7 @@ struct ProcessesView: View {
             switch sortMode {
             case .drain:   return a.drainScore > b.drainScore
             case .cpu:     return a.cpuPercent > b.cpuPercent
+            case .cpuTime: return a.totalCpuSec > b.totalCpuSec
             case .wakeups: return a.wakeupsPerSec > b.wakeupsPerSec
             case .ram:     return a.physFootprintMB > b.physFootprintMB
             }
@@ -61,6 +63,11 @@ struct ProcessesView: View {
 
                 Section {
                     controlsBar
+                    if sortMode == .cpuTime {
+                        Text("CPU-Zeit seit dem Start des jeweiligen Prozesses. Prozesse können unterschiedlich lange laufen.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
 
                 Section(header: Text("Aktive Prozesse (\(filteredProcesses.count))")) {
@@ -151,7 +158,7 @@ struct ProcessesView: View {
                          : "CrashReporter (24h): \(crashes.totalCrashes24h) Crashes")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(.primary)
-                    Text("Jetsam: \(crashes.jetsamEvents24h) · Tippen für Backtrace & Tweak-Ursachen")
+                    Text("Jetsam: \(crashes.jetsamEvents24h) · Tippen für Backtrace & Tweak-Hinweise")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -181,7 +188,7 @@ struct ProcessesView: View {
                     Text(mode.rawValue).tag(mode)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
         }
         .padding(.vertical, 4)
     }
@@ -292,7 +299,7 @@ struct ProcessDetailSheet: View {
                     row("Wakeups Gesamt", String(format: "%.1f /s", proc.wakeupsPerSec))
                     row("Idle / Interrupt Wakeups", String(format: "%.1f / %.1f /s", proc.idleWakeupsPerSec, proc.interruptWakeupsPerSec))
                     if proc.energyMw > 0.5 {
-                        row("Energie (Kernel)", String(format: "%.1f mW", proc.energyMw))
+                        row("Verrechnete Energie", String(format: "%.1f mW", proc.energyMw))
                     }
                     row("Disk I/O (Read / Write)", String(format: "%.1f / %.1f KB/s", proc.diskReadKBPerSec, proc.diskWriteKBPerSec))
                     row("RAM (Phys Footprint)", String(format: "%.1f MB", proc.physFootprintMB))
@@ -300,7 +307,7 @@ struct ProcessDetailSheet: View {
                     row("Laufzeit (Uptime)", formatUptime(proc.uptimeSec))
                 }
 
-                Section(header: Text("Injizierte Dopamine-Tweaks (\(proc.injectedTweaks.count))")) {
+                Section(header: Text("Passende Tweak-Filter (\(proc.injectedTweaks.count))")) {
                     if proc.injectedTweaks.isEmpty {
                         Text("Keine passenden Tweak-Filter für diesen Prozess gefunden.")
                             .foregroundColor(.secondary)

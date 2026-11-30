@@ -232,6 +232,7 @@ struct CrashEntry: Codable, Identifiable {
 
 struct StandbySummary: Codable {
     let sessionCount: Int
+    let validSessionCount: Int?
     let totalStandbyMinutes: Double
     let avgStandbyMA: Double
     let avgPercentPerHour: Double
@@ -253,6 +254,7 @@ struct StandbySession: Codable, Identifiable {
     let startTempC: Double
     let endTempC: Double
     let standbyLpmUsed: Bool
+    let quality: String?
 
     var id: Double { startTimestamp }
 }

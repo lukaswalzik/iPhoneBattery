@@ -354,6 +354,13 @@ static double BPMaxTimestampForTable(sqlite3 *db, NSString *tableName) {
 
     sqlite3_close(db);
 
+    if (subsystems.count == 0 && topNodes.count == 0 && batteryCurve.count == 0) {
+        return @{
+            @"available": @NO,
+            @"error": @"Keine auswertbaren Datensätze im unterstützten Powerlog-Schema"
+        };
+    }
+
     return @{
         @"available": @YES,
         @"path": dbPath,

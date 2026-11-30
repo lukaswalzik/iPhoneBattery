@@ -2,6 +2,16 @@
 
 Akku-, Prozess- & Tweak-Diagnose-Suite für **iPhone 14 Pro / iOS 16.5 mit Dopamine (Rootless Jailbreak)** – mit erweiterbarer SpringBoard-Tweak-Basis für zukünftige Stromspar-Profile (v2).
 
+## BatteryPulse 0.4.0
+
+Im Tab **Prozesse → Daemon-Tests** kannst du `nanotimekitcompaniond`, `assetsd`, `mediaserverd` und `searchd` einzeln untersuchen.
+
+1. Starte ohne Ladegerät eine Beobachtung. Schließe sie nach mindestens 30 Minuten ab. Für eine Verbrauchsrate müssen beide Messpunkte zwischen 30 und 85 % Akkustand liegen.
+2. Mit einer vorhandenen [Choicy-Konfiguration](https://github.com/opa334/Choicy) kannst du für einen zweiten Test die Tweak-Injektion dieses Dienstes pausieren. Choicy übernimmt die Einstellung beim nächsten Prozessstart. Erfasse anschließend eine neue Startmessung.
+3. Beende den Test über **Abschluss messen und Einstellung wiederherstellen**. Der vorherige Einstellungswert liegt in einer lokalen Sicherung, die auch nach erneutem Öffnen der App verfügbar ist. Die Wiederherstellung wirkt beim nächsten Dienststart. Ein Abbruch kann die Einstellung auch ohne Abschlussmessung zurücksetzen.
+
+CPU-Differenzen werden nur für dieselbe Prozessinstanz angegeben. Akkuraten beziehen sich auf die beiden Messzeitpunkte. Lass das Gerät während der gesamten Phase vom Ladegerät getrennt. Abgeschlossene Tests erscheinen auch im JSON-Export.
+
 ## BatteryPulse 0.3.0
 
 - Der Standby-Mittelwert verwendet Phasen ab 30 Minuten mit verwertbaren Kapazitätswerten und 30–85 % Ladestand an beiden Enden. Kürzere und auffällige Phasen bleiben mit einem Vermerk im Export sichtbar.

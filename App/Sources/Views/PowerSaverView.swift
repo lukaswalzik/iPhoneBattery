@@ -4,6 +4,7 @@ import UIKit
 struct PowerSaverView: View {
     @EnvironmentObject var telemetry: TelemetryStore
     @EnvironmentObject var prefs: PreferencesStore
+    @EnvironmentObject private var daemonTests: DaemonTestStore
 
     @State private var showShareSheet: Bool = false
     @State private var shareItems: [Any] = []
@@ -13,7 +14,7 @@ struct PowerSaverView: View {
         NavigationView {
             Form {
                 Section(
-                    header: Text("Aktive Stromspar-Automatik (Tweak v0.3)"),
+                    header: Text("Aktive Stromspar-Automatik (Tweak v0.4)"),
                     footer: Text("Auto-LPM schaltet den Stromsparmodus nach etwa zwei Minuten Sperrzeit ohne Ladegerät ein. Beim Entsperren stellt BatteryPulse den vorherigen Zustand wieder her, sofern die Akku-Schwelle keinen Stromsparmodus verlangt.")
                 ) {
                     HStack {
@@ -124,7 +125,7 @@ struct PowerSaverView: View {
                     }
 
                     Button {
-                        guard let json = telemetry.buildJSONReport() else { return }
+                        guard let json = telemetry.buildJSONReport(daemonTests: daemonTests.state.recent) else { return }
                         shareItems = [json]
                         showShareSheet = true
                     } label: {
@@ -136,7 +137,7 @@ struct PowerSaverView: View {
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.3.0")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.4.0")
                 }
             }
             .navigationTitle("Steuerung")

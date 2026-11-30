@@ -272,6 +272,8 @@ static NSMutableDictionary<NSNumber *, NSValue *> *BPCaptureProcessSnapshots(NSU
             @"diskWriteKBPerSec": @(round(diskWriteKBPerSec * 10.0) / 10.0),
             @"physFootprintMB": @(round(physFootprintMB * 10.0) / 10.0),
             @"totalCpuSec": @(round(totalCpuSec * 10.0) / 10.0),
+            @"processStartEpoch": @(s2.startEpoch),
+            @"rusageAvailable": s2.hasRusage ? @YES : @NO,
             @"uptimeSec": @(round(uptimeSec)),
             @"drainScore": @(round(drainScore * 100.0) / 100.0),
             @"injectedTweaks": [NSMutableArray array]

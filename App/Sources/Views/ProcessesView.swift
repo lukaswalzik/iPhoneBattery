@@ -48,6 +48,14 @@ struct ProcessesView: View {
     var body: some View {
         NavigationView {
             List {
+                Section {
+                    NavigationLink {
+                        DaemonTestsView()
+                    } label: {
+                        Label("Daemon-Tests", systemImage: "waveform.path.ecg")
+                    }
+                }
+
                 if let sum = telemetry.snapshot?.processSummary {
                     Section {
                         summaryBar(sum)

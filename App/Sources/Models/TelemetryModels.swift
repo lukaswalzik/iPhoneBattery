@@ -124,6 +124,8 @@ struct ProcessTelemetry: Codable, Identifiable {
     let diskWriteKBPerSec: Double
     let physFootprintMB: Double
     let totalCpuSec: Double
+    let processStartEpoch: Double?
+    let rusageAvailable: Bool?
     let uptimeSec: Double
     let drainScore: Double
     let injectedTweaks: [String]

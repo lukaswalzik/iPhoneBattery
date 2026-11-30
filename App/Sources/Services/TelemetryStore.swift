@@ -51,16 +51,7 @@ final class TelemetryStore: ObservableObject {
 
         let result: Result<(TelemetrySnapshot, String), Error> = await Task.detached(priority: .userInitiated) {
             do {
-                let rawData = try BPRootRunner.fetchTelemetryJSON(withSampleMs: sampleMs, limit: 0, includePowerlog: needPowerlog)
-                let jsonData: Data
-                if let braceIdx = rawData.firstIndex(of: UInt8(ascii: "{")) {
-                    jsonData = rawData.subdata(in: braceIdx..<rawData.endIndex)
-                } else {
-                    jsonData = rawData
-                }
-                let decoded = try JSONDecoder().decode(TelemetrySnapshot.self, from: jsonData)
-                let rawText = String(data: jsonData, encoding: .utf8) ?? ""
-                return .success((decoded, rawText))
+                return .success(try Self.readSnapshot(sampleMs: sampleMs, includePowerlog: needPowerlog))
             } catch {
                 return .failure(error)
             }
@@ -100,6 +91,28 @@ final class TelemetryStore: ObservableObject {
         }
     }
 
+    func captureDaemonTestSnapshot() async throws -> TelemetrySnapshot {
+        guard !isLoading else { throw DaemonTestError.measurementBusy }
+        isLoading = true
+        defer { isLoading = false }
+        let sampleMs = sampleWindowMs
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.readSnapshot(sampleMs: sampleMs, includePowerlog: false).0
+        }.value
+    }
+
+    private nonisolated static func readSnapshot(sampleMs: UInt, includePowerlog: Bool) throws -> (TelemetrySnapshot, String) {
+        let rawData = try BPRootRunner.fetchTelemetryJSON(withSampleMs: sampleMs, limit: 0, includePowerlog: includePowerlog)
+        let jsonData: Data
+        if let braceIdx = rawData.firstIndex(of: UInt8(ascii: "{")) {
+            jsonData = rawData.subdata(in: braceIdx..<rawData.endIndex)
+        } else {
+            jsonData = rawData
+        }
+        let snapshot = try JSONDecoder().decode(TelemetrySnapshot.self, from: jsonData)
+        return (snapshot, String(data: jsonData, encoding: .utf8) ?? "")
+    }
+
     private static func describeError(_ error: Error) -> String {
         if let decErr = error as? DecodingError {
             switch decErr {
@@ -122,7 +135,7 @@ final class TelemetryStore: ObservableObject {
         return error.localizedDescription
     }
 
-    func buildJSONReport() -> String? {
+    func buildJSONReport(daemonTests: [DaemonTestResult] = []) -> String? {
         guard var export = (try? JSONSerialization.jsonObject(with: Data(rawJSONString.utf8))) as? [String: Any] else {
             return nil
         }
@@ -131,6 +144,10 @@ final class TelemetryStore: ObservableObject {
             export["powerlogReadTimestamp"] = lastPowerlogFetch.timeIntervalSince1970
         }
         export["stale"] = lastError != nil
+        if !daemonTests.isEmpty, let data = try? JSONEncoder().encode(daemonTests),
+           let results = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+            export["daemonTests"] = results
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: export, options: [.sortedKeys]) else {
             return nil
         }
@@ -140,7 +157,7 @@ final class TelemetryStore: ObservableObject {
     func buildTextReport() -> String {
         guard let snap = snapshot else { return "Keine Telemetrie-Daten vorhanden." }
         var lines: [String] = []
-        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.3.0") ===")
+        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.4.0") ===")
         lines.append("Gerät: \(snap.deviceModel ?? "?") | iOS: \(snap.osVersion ?? "?") | Root: \(snap.runningAsRoot == true ? "Ja" : "Nein")")
         if let lastUpdated {
             lines.append("Messung: \(lastUpdated.formatted(date: .abbreviated, time: .standard))")

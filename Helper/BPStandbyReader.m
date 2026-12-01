@@ -44,6 +44,17 @@ static NSNumber *BPStandbyNumber(NSDictionary *session, NSString *key) {
     double lpmDurationSec = 0.0, lpmDeltaMAh = 0.0;
     double normalDurationSec = 0.0, normalDeltaMAh = 0.0;
 
+    // Long / overnight discharge sessions (>= 3h, uninterrupted discharge, even if start > 85%)
+    NSUInteger overnightSessionCount = 0;
+    double overnightDurationSec = 0.0;
+    double overnightDeltaMAh = 0.0;
+    double overnightCapFraction = 0.0;
+
+    // Short post-lock tail sessions (10..30 min uninterrupted discharge)
+    NSUInteger shortStandbySessionCount = 0;
+    double shortDurationSec = 0.0;
+    double shortDeltaMAh = 0.0;
+
     for (id obj in rawSessions) {
         if (![obj isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *s = (NSDictionary *)obj;
@@ -56,16 +67,20 @@ static NSNumber *BPStandbyNumber(NSDictionary *session, NSString *key) {
         double designMAh = [BPStandbyNumber(s, @"designCapacityMAh") doubleValue];
         if (!isfinite(designMAh) || designMAh <= 0) designMAh = 3181.0;
 
+        BOOL hasRawCapacity = [s[@"startRawMAh"] isKindOfClass:[NSNumber class]] &&
+                              [s[@"endRawMAh"] isKindOfClass:[NSNumber class]] &&
+                              [s[@"deltaMAh"] isKindOfClass:[NSNumber class]] &&
+                              [BPStandbyNumber(s, @"startRawMAh") doubleValue] > 0 &&
+                              [BPStandbyNumber(s, @"endRawMAh") doubleValue] > 0;
+        BOOL isCapacityIncrease = (dmah < 0.0 || endPercent > startPercent);
+
         NSString *quality = @"valid";
-        if (![s[@"startRawMAh"] isKindOfClass:[NSNumber class]] ||
-            ![s[@"endRawMAh"] isKindOfClass:[NSNumber class]] ||
-            ![s[@"deltaMAh"] isKindOfClass:[NSNumber class]] ||
-            [BPStandbyNumber(s, @"startRawMAh") doubleValue] <= 0 || [BPStandbyNumber(s, @"endRawMAh") doubleValue] <= 0) {
+        if (!hasRawCapacity) {
             quality = @"missingCapacity";
+        } else if (isCapacityIncrease) {
+            quality = @"capacityIncrease";
         } else if (startPercent < 30 || startPercent > 85 || endPercent < 30 || endPercent > 85) {
             quality = @"outsideChargeRange";
-        } else if (dmah < 0.0 || endPercent > startPercent) {
-            quality = @"capacityIncrease";
         } else if (dur < 300.0) {
             quality = @"underFiveMinutes";
         } else if (dur < 1800.0) {
@@ -86,6 +101,22 @@ static NSNumber *BPStandbyNumber(NSDictionary *session, NSString *key) {
                 normalDurationSec += dur;
                 normalDeltaMAh += dmah;
             }
+        }
+
+        // Track long uninterrupted overnight phases (>= 3 hours) even if started above 85%
+        if (hasRawCapacity && !isCapacityIncrease && dur >= 10800.0 && endPercent >= 15) {
+            overnightSessionCount++;
+            overnightDurationSec += dur;
+            overnightDeltaMAh += dmah;
+            overnightCapFraction += dmah / designMAh;
+        }
+
+        // Track short post-lock phases (10-30 min) within normal discharge range
+        if (hasRawCapacity && !isCapacityIncrease && dur >= 600.0 && dur < 1800.0 &&
+            startPercent >= 25 && startPercent <= 90 && endPercent >= 20) {
+            shortStandbySessionCount++;
+            shortDurationSec += dur;
+            shortDeltaMAh += dmah;
         }
 
         [cleanSessions addObject:@{
@@ -123,6 +154,19 @@ static NSNumber *BPStandbyNumber(NSDictionary *session, NSString *key) {
     }
     if (normalDurationSec >= 1800.0) {
         out[@"avgStandbyMANormal"] = @(round((normalDeltaMAh * 3600.0 / normalDurationSec) * 10.0) / 10.0);
+    }
+    if (overnightSessionCount > 0 && overnightDurationSec > 0.0) {
+        double ovMA = (overnightDeltaMAh * 3600.0) / overnightDurationSec;
+        double ovPctHr = overnightCapFraction * 100.0 * (3600.0 / overnightDurationSec);
+        out[@"overnightSessionCount"] = @(overnightSessionCount);
+        out[@"overnightTotalMinutes"] = @(round((overnightDurationSec / 60.0) * 10.0) / 10.0);
+        out[@"overnightAvgMA"] = @(round(ovMA * 10.0) / 10.0);
+        out[@"overnightAvgPercentPerHour"] = @(round(ovPctHr * 100.0) / 100.0);
+    }
+    if (shortStandbySessionCount > 0 && shortDurationSec > 0.0) {
+        double shMA = (shortDeltaMAh * 3600.0) / shortDurationSec;
+        out[@"shortStandbySessionCount"] = @(shortStandbySessionCount);
+        out[@"shortStandbyAvgMA"] = @(round(shMA * 10.0) / 10.0);
     }
 
     return out;

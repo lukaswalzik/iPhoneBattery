@@ -25,6 +25,20 @@ NS_ASSUME_NONNULL_BEGIN
 /// Posts Darwin notification telling SpringBoard BatteryPulseTweak that the power profile changed.
 + (void)postPowerProfileChangedNotification;
 
+/// Toggles a tweak (.dylib <-> .dylib.disabled) via setuid-root battmon and returns JSON result bytes.
++ (nullable NSData *)toggleTweakFileName:(NSString *)fileName
+                                  enable:(BOOL)enable
+                                   error:(NSError * _Nullable * _Nullable)error;
+
+/// Reverts all BatteryPulse-managed tweak changes via setuid-root battmon and returns JSON result bytes.
++ (nullable NSData *)restoreManagedTweaksWithError:(NSError * _Nullable * _Nullable)error;
+
+/// Reads BatteryPulse-managed tweak changes journal via battmon and returns JSON result bytes.
++ (nullable NSData *)fetchManagedTweakChangesWithError:(NSError * _Nullable * _Nullable)error;
+
+/// Triggers a rootless-safe SpringBoard reload (sbreload) via setuid-root battmon.
++ (nullable NSData *)triggerRespringWithError:(NSError * _Nullable * _Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

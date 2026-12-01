@@ -5,6 +5,7 @@
 #import "BPBatteryReader.h"
 #import "BPProcessMonitor.h"
 #import "BPTweakInspector.h"
+#import "BPTweakManager.h"
 #import "BPCrashAnalyzer.h"
 #import "BPPowerlogReader.h"
 #import "BPStandbyReader.h"
@@ -15,6 +16,19 @@ static NSString *BPDeviceModelIdentifier(void) {
         return [NSString stringWithUTF8String:sysinfo.machine] ?: @"unknown";
     }
     return @"unknown";
+}
+
+static int BPWriteJSONAndExit(NSDictionary *dict) {
+    NSError *err = nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:0 error:&err];
+    if (!data) {
+        fprintf(stderr, "{\"ok\":false,\"error\":\"JSON serialization failed\"}\n");
+        return 1;
+    }
+    fwrite(data.bytes, 1, data.length, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+    return [dict[@"ok"] boolValue] ? 0 : 1;
 }
 
 static void BPPrintUsage(void) {
@@ -35,6 +49,10 @@ static void BPPrintUsage(void) {
             "  --sample-ms <ms>    Process sampling window in ms (default: 500, range: 100-5000)\n"
             "  --limit <n>         Max processes to include (default: 45)\n"
             "  --watch <sec>       Continuously refresh terminal output every N seconds\n"
+            "  --toggle-tweak <f>  Toggle tweak fileName with --enable or --disable (reversible)\n"
+            "  --restore-tweaks    Restore all tweaks modified by BatteryPulse\n"
+            "  --tweak-changes     Print BatteryPulse-managed tweak changes journal as JSON\n"
+            "  --respring          Trigger rootless-safe SpringBoard reload (sbreload)\n"
             "  --help              Show this help\n",
             [BP_VERSION_STRING UTF8String]);
 }
@@ -235,6 +253,11 @@ int main(int argc, char *argv[]) {
         NSUInteger sampleMs = 500;
         NSUInteger limit = 45;
         NSUInteger watchSec = 0;
+        NSString *toggleTweakFile = nil;
+        NSNumber *toggleTweakEnable = nil;
+        BOOL wantRestoreTweaks = NO;
+        BOOL wantTweakChanges = NO;
+        BOOL wantRespring = NO;
 
         for (int i = 1; i < argc; i++) {
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
@@ -268,10 +291,63 @@ int main(int argc, char *argv[]) {
                 limit = (NSUInteger)strtoul(argv[++i], NULL, 10);
             } else if ([arg isEqualToString:@"--watch"] && i + 1 < argc) {
                 watchSec = (NSUInteger)strtoul(argv[++i], NULL, 10);
+            } else if ([arg isEqualToString:@"--toggle-tweak"] && i + 1 < argc) {
+                toggleTweakFile = [NSString stringWithUTF8String:argv[++i]];
+            } else if ([arg isEqualToString:@"--enable"]) {
+                toggleTweakEnable = @YES;
+            } else if ([arg isEqualToString:@"--disable"]) {
+                toggleTweakEnable = @NO;
+            } else if ([arg isEqualToString:@"--restore-tweaks"]) {
+                wantRestoreTweaks = YES;
+            } else if ([arg isEqualToString:@"--tweak-changes"]) {
+                wantTweakChanges = YES;
+            } else if ([arg isEqualToString:@"--respring"]) {
+                wantRespring = YES;
             } else if ([arg isEqualToString:@"--help"] || [arg isEqualToString:@"-h"]) {
                 BPPrintUsage();
                 return 0;
             }
+        }
+
+        if (toggleTweakFile != nil) {
+            if (toggleTweakEnable == nil) {
+                return BPWriteJSONAndExit(@{
+                    @"ok": @NO,
+                    @"error": @"Bitte --enable oder --disable angeben."
+                });
+            }
+            return BPWriteJSONAndExit([BPTweakManager toggleTweakFileName:toggleTweakFile
+                                                                   enable:[toggleTweakEnable boolValue]]);
+        }
+
+        if (wantRestoreTweaks) {
+            return BPWriteJSONAndExit([BPTweakManager restoreAllManagedTweaks]);
+        }
+
+        if (wantTweakChanges) {
+            return BPWriteJSONAndExit([BPTweakManager readManagedChangesSummary]);
+        }
+
+        if (wantRespring) {
+            if (geteuid() != 0) {
+                return BPWriteJSONAndExit(@{
+                    @"ok": @NO,
+                    @"error": @"Root-Rechte (UID 0) für Respring erforderlich."
+                });
+            }
+            NSString *method = nil;
+            NSString *errMsg = nil;
+            BOOL ok = [BPTweakManager executeRespringWithMethodOut:&method errorOut:&errMsg];
+            if (ok) {
+                return BPWriteJSONAndExit(@{
+                    @"ok": @YES,
+                    @"method": method ?: @"sbreload"
+                });
+            }
+            return BPWriteJSONAndExit(@{
+                @"ok": @NO,
+                @"error": errMsg ?: @"Respring fehlgeschlagen."
+            });
         }
 
         if (!explicitSection) {

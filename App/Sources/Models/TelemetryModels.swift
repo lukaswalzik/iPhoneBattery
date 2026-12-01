@@ -165,6 +165,7 @@ struct TweakInfo: Codable, Identifiable {
     let name: String
     let fileName: String
     let enabled: Bool
+    let isProtected: Bool?
     let scope: String
     let impactLevel: String
     let sizeKB: Double
@@ -209,6 +210,35 @@ struct TweakInfo: Codable, Identifiable {
     }
 }
 
+struct TweakChangeRecord: Codable, Identifiable {
+    let key: String
+    let name: String
+    let originalFileName: String
+    let currentFileName: String
+    let originalEnabled: Bool
+    let currentEnabled: Bool
+    let updatedAt: Double
+
+    var id: String { key }
+}
+
+struct TweakActionResponse: Codable {
+    let ok: Bool
+    let error: String?
+    let changed: Bool?
+    let name: String?
+    let fileName: String?
+    let enabled: Bool?
+    let respringRequired: Bool?
+    let managedChangesCount: Int?
+    let restoredCount: Int?
+    let remainingCount: Int?
+    let failed: [String]?
+    let method: String?
+    let count: Int?
+    let changes: [TweakChangeRecord]?
+}
+
 struct CrashReport: Codable {
     let totalCrashes24h: Int
     let jetsamEvents24h: Int
@@ -240,6 +270,12 @@ struct StandbySummary: Codable {
     let avgPercentPerHour: Double
     let avgStandbyMALpm: Double?
     let avgStandbyMANormal: Double?
+    let overnightSessionCount: Int?
+    let overnightTotalMinutes: Double?
+    let overnightAvgMA: Double?
+    let overnightAvgPercentPerHour: Double?
+    let shortStandbySessionCount: Int?
+    let shortStandbyAvgMA: Double?
     let sessions: [StandbySession]
 }
 

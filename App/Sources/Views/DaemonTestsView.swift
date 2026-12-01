@@ -3,9 +3,14 @@ import SwiftUI
 struct DaemonTestsView: View {
     @EnvironmentObject private var telemetry: TelemetryStore
     @EnvironmentObject private var tests: DaemonTestStore
+    @EnvironmentObject private var tweakManager: TweakManagerStore
     @State private var target = DaemonTestTarget.watch
     @State private var showPauseConfirmation = false
     @State private var showCancelConfirmation = false
+    @State private var pendingPreset: DaemonProtectionPreset?
+    @State private var showRestoreProtectionConfirmation = false
+    @State private var showRespringConfirmation = false
+    @State private var showIndividualDaemons = false
 
     var body: some View {
         List {
@@ -14,6 +19,86 @@ struct DaemonTestsView: View {
                     Label(error, systemImage: "exclamationmark.circle")
                         .foregroundColor(.orange)
                 }
+            }
+
+            if let notice = tests.protectionNotice {
+                Section {
+                    Label(notice, systemImage: "checkmark.shield.fill")
+                        .font(.footnote)
+                        .foregroundColor(.green)
+                    Button {
+                        showRespringConfirmation = true
+                    } label: {
+                        Label("Respring starten (Änderungen sofort anwenden)", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .disabled(tweakManager.isBusy)
+                }
+            }
+
+            Section {
+                HStack {
+                    Label("Geschützte Daemons (Choicy)", systemImage: "shield.lefthalf.filled")
+                    Spacer()
+                    Text("\(tests.choicyDisabledDaemons.count)/\(DaemonTestTarget.allCases.count)")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundColor(tests.choicyDisabledDaemons.isEmpty ? .secondary : .green)
+                }
+
+                ForEach(DaemonProtectionPreset.allCases) { preset in
+                    Button {
+                        pendingPreset = preset
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(preset.title)
+                                .font(.subheadline.weight(.semibold))
+                            Text(preset.subtitle)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .disabled(!tests.choicyAvailable || tests.state.active != nil)
+                }
+
+                DisclosureGroup("Einzelne Daemons steuern (\(DaemonTestTarget.allCases.count))", isExpanded: $showIndividualDaemons) {
+                    ForEach(DaemonTestTarget.allCases) { daemon in
+                        let isDisabled = tests.choicyDisabledDaemons.contains(daemon)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle(isOn: Binding(
+                                get: { isDisabled },
+                                set: { newVal in
+                                    tests.toggleProtection(target: daemon, disableInjection: newVal)
+                                }
+                            )) {
+                                Text(daemon.title)
+                                    .font(.subheadline)
+                            }
+                            .disabled(!tests.choicyAvailable || tests.state.active?.target == daemon)
+
+                            if let caveat = daemon.tweakCaveatDE {
+                                Text(caveat)
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                if tests.managedProtectionCount > 0 {
+                    Button(role: .destructive) {
+                        showRestoreProtectionConfirmation = true
+                    } label: {
+                        Label("Alle Choicy-Schutzänderungen zurücksetzen (\(tests.managedProtectionCount))",
+                              systemImage: "arrow.uturn.backward.circle")
+                    }
+                }
+            } header: {
+                Text("Choicy Daemon-Schutz (Reversibel)")
+            } footer: {
+                Text(tests.choicyAvailable
+                     ? "Pausiert ausschließlich Tweak-Injektion in diesen System-Daemons — die iOS-Dienste selbst laufen normal weiter. Änderungen greifen nach dem nächsten Dienst-Neustart oder Respring."
+                     : "Öffne Choicy einmal in den iOS-Einstellungen und speichere eine Einstellung, damit BatteryPulse die Choicy-Konfiguration erweitern kann.")
             }
 
             if let active = tests.state.active {
@@ -36,7 +121,7 @@ struct DaemonTestsView: View {
                         showCancelConfirmation = true
                     }
                 } header: {
-                    Text("Laufender Test")
+                    Text("Laufender A/B-Test")
                 } footer: {
                     Text("Lass das iPhone für die gesamte Messung vom Ladegerät getrennt. Die Messung liest den Akkustand am Anfang und am Ende.")
                 }
@@ -50,12 +135,12 @@ struct DaemonTestsView: View {
                     Button("Nur beobachten") {
                         Task { await tests.begin(target: target, pauseInjection: false, telemetry: telemetry) }
                     }
-                    Button("Tweak-Injektion pausieren") {
+                    Button("Tweak-Injektion für Einzel-Test pausieren") {
                         showPauseConfirmation = true
                     }
                     .disabled(!tests.choicyAvailable)
                 } header: {
-                    Text("Neue Messung")
+                    Text("Einzel-Daemon A/B-Messung")
                 } footer: {
                     Text(tests.choicyAvailable
                          ? "Für einen Vergleich zwei ähnliche Phasen von mindestens 30 Minuten zwischen 30 und 85 % Akkustand messen."
@@ -83,9 +168,12 @@ struct DaemonTestsView: View {
                 }
             }
         }
-        .navigationTitle("Daemon-Tests")
+        .navigationTitle("Daemon-Schutz & Tests")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(tests.busy)
+        .onAppear {
+            tests.refreshChoicyStatus()
+        }
         .overlay(alignment: .bottom) {
             if tests.busy {
                 ProgressView("Messung läuft")
@@ -93,6 +181,40 @@ struct DaemonTestsView: View {
                     .background(.regularMaterial, in: Capsule())
                     .padding()
             }
+        }
+        .confirmationDialog(
+            pendingPreset?.title ?? "",
+            isPresented: Binding(
+                get: { pendingPreset != nil },
+                set: { if !$0 { pendingPreset = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let preset = pendingPreset {
+                Button("Preset in Choicy aktivieren") {
+                    let chosen = preset
+                    pendingPreset = nil
+                    tests.applyProtectionPreset(chosen)
+                }
+            }
+        } message: {
+            if let preset = pendingPreset {
+                Text("\(preset.subtitle) Alle vorigen Werte werden gesichert und lassen sich mit 1 Tipp wiederherstellen.")
+            }
+        }
+        .confirmationDialog("Alle Choicy-Schutzänderungen zurücksetzen?", isPresented: $showRestoreProtectionConfirmation, titleVisibility: .visible) {
+            Button("Alle zurücksetzen", role: .destructive) {
+                tests.restoreAllProtection()
+            }
+        } message: {
+            Text("Setzt alle über BatteryPulse gesetzten Choicy-Daemon-Schalter exakt auf ihren Ausgangszustand zurück.")
+        }
+        .confirmationDialog("SpringBoard jetzt neu laden (Respring)?", isPresented: $showRespringConfirmation, titleVisibility: .visible) {
+            Button("Respring starten") {
+                Task { await tweakManager.triggerRespring() }
+            }
+        } message: {
+            Text("Führt sbreload aus. Laufende Hintergrund-Daemons übernehmen Choicy-Änderungen bei ihrem nächsten Neustart.")
         }
         .confirmationDialog("Tweak-Injektion für \(target.rawValue) pausieren?", isPresented: $showPauseConfirmation, titleVisibility: .visible) {
             Button("Für diesen Test pausieren") {

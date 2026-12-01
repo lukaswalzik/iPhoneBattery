@@ -157,7 +157,7 @@ final class TelemetryStore: ObservableObject {
     func buildTextReport() -> String {
         guard let snap = snapshot else { return "Keine Telemetrie-Daten vorhanden." }
         var lines: [String] = []
-        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.4.0") ===")
+        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.5.0") ===")
         lines.append("Gerät: \(snap.deviceModel ?? "?") | iOS: \(snap.osVersion ?? "?") | Root: \(snap.runningAsRoot == true ? "Ja" : "Nein")")
         if let lastUpdated {
             lines.append("Messung: \(lastUpdated.formatted(date: .abbreviated, time: .standard))")
@@ -182,6 +182,13 @@ final class TelemetryStore: ObservableObject {
             lines.append("Auswertbar: \(st.validSessionCount ?? 0) von \(st.sessionCount) Phasen")
             if (st.validSessionCount ?? 0) > 0 {
                 lines.append("Ø \(String(format: "%.1f", st.avgStandbyMA)) mA Entladung (\(String(format: "%.2f", st.avgPercentPerHour)) % der Designkapazität pro h)")
+            }
+            if let ovCount = st.overnightSessionCount, ovCount > 0,
+               let ovMA = st.overnightAvgMA, let ovPct = st.overnightAvgPercentPerHour, let ovMin = st.overnightTotalMinutes {
+                lines.append("Nacht-/Langzeit-Standby (≥3h): \(ovCount) Phase(n), \(String(format: "%.1f", ovMin / 60.0)) h · Ø \(String(format: "%.1f", ovMA)) mA (\(String(format: "%.2f", ovPct)) %/h)")
+            }
+            if let shCount = st.shortStandbySessionCount, shCount > 0, let shMA = st.shortStandbyAvgMA {
+                lines.append("Kurz-Standby (10–30 Min.): \(shCount) Phase(n) · Ø \(String(format: "%.1f", shMA)) mA")
             }
             if let lpmMA = st.avgStandbyMALpm, let normMA = st.avgStandbyMANormal {
                 lines.append("Gruppenmittel: Auto-LPM \(String(format: "%.1f", lpmMA)) mA · LPM an beiden Enden aus \(String(format: "%.1f", normMA)) mA")
@@ -232,6 +239,23 @@ final class TelemetryStore: ObservableObject {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private static func normalizedGroupName(for procName: String) -> String {
+        let suffixes = [" Helper", " (GPU)", " (Networking)", " WebContent", " Extension", "Service"]
+        for suffix in suffixes {
+            if let range = procName.range(of: suffix, options: .caseInsensitive), range.lowerBound > procName.startIndex {
+                return String(procName[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return procName
+    }
+
+    private static func normalizedTweakKey(_ name: String) -> String {
+        let lower = name.lowercased()
+            .replacingOccurrences(of: "1", with: "i")
+            .replacingOccurrences(of: "0", with: "o")
+        return String(lower.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
 
     private static func evaluateDiagnostics(_ snap: TelemetrySnapshot, powerlog: PowerlogSummary?) -> [DiagnosticFinding] {
@@ -299,12 +323,25 @@ final class TelemetryStore: ObservableObject {
             }
         }
 
-        if let st = snap.standby, (st.validSessionCount ?? 0) > 0 {
-            if st.avgStandbyMA >= 60.0 || st.avgPercentPerHour >= 2.0 {
+        if let st = snap.standby {
+            if (st.validSessionCount ?? 0) > 0 && (st.avgStandbyMA >= 60.0 || st.avgPercentPerHour >= 2.0) {
                 list.append(DiagnosticFinding(
                     severity: .warning,
                     title: "Erhöhter Standby-Verbrauch (-\(String(format: "%.0f", st.avgStandbyMA)) mA / \(String(format: "%.1f", st.avgPercentPerHour))%/h)",
                     detail: "Gesunder Screen-Off-Verbrauch liegt bei 15–35 mA (~0,5–1,1 %/h). Aktiviere im Tab 'Steuerung' den Auto-Stromsparmodus im Standby."
+                ))
+            }
+            if let shCount = st.shortStandbySessionCount, shCount >= 3, let shMA = st.shortStandbyAvgMA, shMA >= 80.0 {
+                let nightInfo: String
+                if let ovMA = st.overnightAvgMA, (st.overnightSessionCount ?? 0) > 0 {
+                    nightInfo = " Langzeit-/Nacht-Standby liegt hingegen bei \(String(format: "%.0f", ovMA)) mA."
+                } else {
+                    nightInfo = ""
+                }
+                list.append(DiagnosticFinding(
+                    severity: .warning,
+                    title: "Hoher Kurz-Standby-Nachlauf (Ø \(String(format: "%.0f", shMA)) mA)",
+                    detail: "In den ersten 10–30 Min. nach dem Sperren (\(shCount) Phasen) zieht das Gerät stark nach.\(nightInfo) Auto-LPM mit 1–2 Min. Verzögerung dämpft genau diese Phasen."
                 ))
             }
         }
@@ -320,7 +357,7 @@ final class TelemetryStore: ObservableObject {
                 }.joined(separator: "; ")
                 list.append(DiagnosticFinding(
                     severity: .critical,
-                    title: "Crash-Loop erkannt (\(loops.count) Daemon(s))",
+                    title: "Crash-Loop erkannt (\(loops.count) Prozess(e))",
                     detail: "\(desc) — Tippe im Tab 'Prozesse' auf den Crash-Alarm für den vollständigen Backtrace."
                 ))
             }
@@ -343,11 +380,73 @@ final class TelemetryStore: ObservableObject {
                     detail: "Viele CPU-Wakeups verhindern den Deep-Sleep des A16-Chips\(tweakHint)."
                 ))
             }
+
+            // Watchdog: Sustained high average CPU over process uptime (e.g., backboardd / mediaserverd)
+            let sustainedCpu = procs.filter { p in
+                p.uptimeSec >= 3600.0 && p.totalCpuSec >= 600.0 && (p.totalCpuSec / p.uptimeSec) >= 0.05
+            }.sorted { $0.totalCpuSec > $1.totalCpuSec }
+            if let heavy = sustainedCpu.first {
+                let avgPct = (heavy.totalCpuSec / max(1.0, heavy.uptimeSec)) * 100.0
+                let mins = Int(heavy.totalCpuSec / 60.0)
+                let tweakHint = heavy.injectedTweaks.isEmpty ? "" : " · Tweaks: \(heavy.injectedTweaks.prefix(3).joined(separator: ", "))"
+                list.append(DiagnosticFinding(
+                    severity: .warning,
+                    title: "Hohe Dauer-CPU: \(heavy.name) (\(mins) Min. · Ø \(String(format: "%.1f", avgPct))%)",
+                    detail: "Verbraucht dauerhaft viel CPU-Zeit über die Laufzeit\(tweakHint). Prüfe im Tab 'Tweaks' oder über 'Daemon-Tests'."
+                ))
+            }
+
+            // Watchdog: Grouped RAM hog >= 1.0 GB (e.g., Reynard + Reynard Helper)
+            var ramGroups: [String: (mb: Double, count: Int)] = [:]
+            for p in procs where p.physFootprintMB >= 15.0 {
+                let group = normalizedGroupName(for: p.name)
+                let prev = ramGroups[group] ?? (0.0, 0)
+                ramGroups[group] = (prev.mb + p.physFootprintMB, prev.count + 1)
+            }
+            if let topRam = ramGroups.max(by: { $0.value.mb < $1.value.mb }), topRam.value.mb >= 1024.0 {
+                let gb = topRam.value.mb / 1024.0
+                list.append(DiagnosticFinding(
+                    severity: .warning,
+                    title: "Hoher RAM-Verbrauch: \(topRam.key) (\(String(format: "%.2f", gb)) GB · \(topRam.value.count) Prozesse)",
+                    detail: "Große Prozessgruppen erhöhen den DRAM-Energieanteil und erzwingen Hintergrund-Neustarts anderer Apps. Offene Tabs/App gelegentlich beenden."
+                ))
+            }
+        }
+
+        // Watchdog: Duplicate enabled tweaks (e.g. Xinam1ne + Xinamine) or heavy SpringBoard injection
+        if let tweaks = snap.tweaks {
+            let enabledTweaks = tweaks.filter { $0.enabled }
+            var byNorm: [String: [String]] = [:]
+            for t in enabledTweaks {
+                let norm = normalizedTweakKey(t.name)
+                guard norm.count >= 4 else { continue }
+                byNorm[norm, default: []].append(t.name)
+            }
+            let duplicates = byNorm.values.filter { $0.count >= 2 }
+            if let dup = duplicates.first {
+                list.append(DiagnosticFinding(
+                    severity: .warning,
+                    title: "Mögliches Tweak-Duplikat: \(dup.joined(separator: " & "))",
+                    detail: "Beide Tweaks sind gleichzeitig aktiv. Du kannst eine Variante im Tab 'Tweaks' reversibel deaktivieren."
+                ))
+            }
+
+            let sbCount = enabledTweaks.filter {
+                $0.scope == "springboard" || $0.scope == "springboard_multi" ||
+                $0.scope == "global_uikit" || $0.scope == "global_system"
+            }.count
+            if sbCount >= 25 {
+                list.append(DiagnosticFinding(
+                    severity: .info,
+                    title: "Hohe SpringBoard-Tweak-Last (\(sbCount) aktive Tweaks)",
+                    detail: "Viele gleichzeitig injizierte Tweaks erhöhen CPU- und Wakeup-Grundlast. Nutze im Tab 'Tweaks' den Filter 'Empfohlen (Sparen)'."
+                ))
+            }
         }
 
         if let powerlog, powerlog.available, let top = powerlog.topNodes?.first {
             let detail = top.name == "nanotimekitcompaniond"
-                ? "iOS-Dienst für Watch-bezogene Aufgaben. Ein Eintrag allein belegt keine gekoppelte Watch. Anteil an den ausgewerteten Powerlog-Daten."
+                ? "iOS-Dienst für Watch-bezogene Aufgaben (\(String(format: "%.1f", top.percent)) % im Powerlog). Über 'Daemon-Tests' kannst du die Tweak-Injektion dort reversibel über Choicy pausieren."
                 : "Powerlog ordnet diesem Eintrag \(String(format: "%.1f", top.percent)) % der ausgewerteten Energie zu."
             list.append(DiagnosticFinding(severity: .info, title: "Powerlog: \(top.name)", detail: detail))
         }

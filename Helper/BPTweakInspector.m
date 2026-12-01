@@ -1,4 +1,5 @@
 #import "BPTweakInspector.h"
+#import "BPTweakManager.h"
 #import "BPTelemetryTypes.h"
 
 static BOOL BPArrayContainsCaseInsensitive(NSArray<NSString *> *array, NSString *target) {
@@ -194,10 +195,13 @@ static BOOL BPTweakMatchesProcess(NSArray<NSString *> *bundles,
             }
         }
 
+        BOOL isProtected = [BPTweakManager isProtectedTweakName:displayName];
+
         [tweaks addObject:@{
             @"name": displayName,
             @"fileName": file,
             @"enabled": enabled ? @YES : @NO,
+            @"isProtected": isProtected ? @YES : @NO,
             @"scope": scope,
             @"impactLevel": impactLevel,
             @"sizeKB": @(round((double)fileSize / 1024.0 * 10.0) / 10.0),

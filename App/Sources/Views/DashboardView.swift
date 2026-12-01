@@ -275,6 +275,42 @@ struct DashboardView: View {
                     .font(.caption2)
                     .foregroundColor(.secondary)
 
+                if let ovCount = st.overnightSessionCount, ovCount > 0,
+                   let ovMA = st.overnightAvgMA, let ovPct = st.overnightAvgPercentPerHour,
+                   let ovMin = st.overnightTotalMinutes {
+                    let ovColor: Color = ovMA >= 60 ? .red : (ovMA >= 42 ? .orange : .green)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Nacht- / Langzeit-Standby (≥ 3h)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundColor(.secondary)
+                            Text("\(ovCount) Phase(n) · \(formatMinutes(ovMin))")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Text(String(format: "%.0f mA · %.2f %%/h", ovMA, ovPct))
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundColor(ovColor)
+                    }
+                    .padding(8)
+                    .background(ovColor.opacity(0.14))
+                    .cornerRadius(8)
+                }
+
+                if let shCount = st.shortStandbySessionCount, shCount >= 2, let shMA = st.shortStandbyAvgMA {
+                    let shColor: Color = shMA >= 80 ? .orange : .secondary
+                    HStack {
+                        Text("Kurz-Standby (10–30 Min. · \(shCount)x)")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "Ø %.0f mA", shMA))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundColor(shColor)
+                    }
+                }
+
                 if let lpmMA = st.avgStandbyMALpm, let normMA = st.avgStandbyMANormal {
                     HStack {
                         Text("Gruppenmittel")
@@ -292,12 +328,22 @@ struct DashboardView: View {
 
                 Divider().opacity(0.25)
 
-                ForEach(st.sessions.prefix(4)) { s in
+                ForEach(st.sessions.prefix(5)) { s in
+                    let isOvernightLong = s.durationSec >= 10800 && s.quality != "capacityIncrease" && s.quality != "missingCapacity"
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(formatDuration(s.durationSec))
                                     .font(.caption.weight(.semibold))
+                                if isOvernightLong {
+                                    Text("Nacht")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.indigo.opacity(0.25))
+                                        .foregroundColor(.indigo)
+                                        .cornerRadius(4)
+                                }
                                 if s.standbyLpmUsed {
                                     Text("LPM")
                                         .font(.caption2.weight(.bold))
@@ -318,9 +364,10 @@ struct DashboardView: View {
                             }
                         }
                         Spacer()
-                        if s.quality == "valid" {
+                        if s.quality == "valid" || isOvernightLong {
                             Text(String(format: "%.0f mA", s.avgStandbyMA))
                                 .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundColor(s.avgStandbyMA >= 60 ? .orange : .primary)
                         }
                     }
                 }

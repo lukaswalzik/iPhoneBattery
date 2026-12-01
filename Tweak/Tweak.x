@@ -167,6 +167,61 @@ static void BPApplyReduceMotion(BOOL enabled) {
     }
 }
 
+typedef void (*bp_AXSSetLimitFrameRate_fn)(Boolean enabled);
+
+static BOOL BPApplyLimitFrameRate(BOOL enabled) {
+    static bp_AXSSetLimitFrameRate_fn fnSetLimit = NULL;
+    static Class axSettingsClass = Nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY);
+        if (handle) {
+            fnSetLimit = (bp_AXSSetLimitFrameRate_fn)dlsym(handle, "_AXSSetLimitFrameRateEnabled");
+        }
+        dlopen("/System/Library/PrivateFrameworks/AccessibilityUtilities.framework/AccessibilityUtilities", RTLD_LAZY);
+        axSettingsClass = NSClassFromString(@"AXSettings");
+    });
+
+    if (fnSetLimit) {
+        fnSetLimit(enabled ? 1 : 0);
+        return YES;
+    }
+
+    SEL sharedSel = NSSelectorFromString(@"sharedInstance");
+    SEL setSel = NSSelectorFromString(@"setLimitFrameRateEnabled:");
+    if (axSettingsClass && [axSettingsClass respondsToSelector:sharedSel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        id shared = [axSettingsClass performSelector:sharedSel];
+#pragma clang diagnostic pop
+        if (shared && [shared respondsToSelector:setSel]) {
+            NSMethodSignature *sig = [shared methodSignatureForSelector:setSel];
+            if (sig && sig.numberOfArguments >= 3) {
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                [inv setTarget:shared];
+                [inv setSelector:setSel];
+                BOOL flag = enabled;
+                [inv setArgument:&flag atIndex:2];
+                [inv invoke];
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
+    NSInteger s = ((startHour % 24) + 24) % 24;
+    NSInteger e = ((endHour % 24) + 24) % 24;
+    if (s == e) return YES;
+    NSInteger currentHour = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
+    if (s > e) {
+        // Wraps midnight (e.g. 22:00 -> 07:00)
+        return (currentHour >= s || currentHour < e);
+    }
+    return (currentHour >= s && currentHour < e);
+}
+
 #pragma mark - Pass-Through Overlay Window & Draggable Pill HUD
 
 @interface BPHUDWindow : UIWindow
@@ -197,8 +252,14 @@ static void BPApplyReduceMotion(BOOL enabled) {
 @property (nonatomic, assign) NSTimeInterval hudInterval;
 @property (nonatomic, copy)   NSString *powerProfile;
 @property (nonatomic, assign) BOOL autoLpmOnLock;
+@property (nonatomic, assign) NSInteger autoLpmDelaySec;
+@property (nonatomic, assign) BOOL autoLpmNightOnly;
+@property (nonatomic, assign) NSInteger autoLpmNightStartHour;
+@property (nonatomic, assign) NSInteger autoLpmNightEndHour;
+@property (nonatomic, assign) NSInteger autoLpmMaxPercent;
 @property (nonatomic, assign) NSInteger autoLpmThreshold;
 @property (nonatomic, assign) BOOL reduceMotionEnabled;
+@property (nonatomic, assign) BOOL limitFrameRate60Hz;
 @property (nonatomic, assign) BOOL standbyTrackingEnabled;
 @property (nonatomic, assign) BOOL deviceLocked;
 
@@ -240,8 +301,14 @@ static void BPApplyReduceMotion(BOOL enabled) {
         _hudInterval = 3.0;
         _powerProfile = @"balanced";
         _autoLpmOnLock = NO;
+        _autoLpmDelaySec = 120;
+        _autoLpmNightOnly = NO;
+        _autoLpmNightStartHour = 22;
+        _autoLpmNightEndHour = 7;
+        _autoLpmMaxPercent = 0;
         _autoLpmThreshold = 0;
         _reduceMotionEnabled = NO;
+        _limitFrameRate60Hz = NO;
         _standbyTrackingEnabled = YES;
         _deviceLocked = NO;
     }
@@ -298,12 +365,26 @@ static void BPApplyReduceMotion(BOOL enabled) {
     self.powerProfile = profile;
 
     self.autoLpmOnLock = [prefs[BP_PREF_AUTO_LPM_ON_LOCK] boolValue];
+    if (prefs[BP_PREF_AUTO_LPM_DELAY_SEC] != nil) {
+        NSInteger delay = [prefs[BP_PREF_AUTO_LPM_DELAY_SEC] integerValue];
+        self.autoLpmDelaySec = MAX(0, MIN(1800, delay));
+    } else {
+        self.autoLpmDelaySec = 120;
+    }
+    self.autoLpmNightOnly = [prefs[BP_PREF_AUTO_LPM_NIGHT_ONLY] boolValue];
+    self.autoLpmNightStartHour = (prefs[BP_PREF_AUTO_LPM_NIGHT_START] != nil)
+        ? [prefs[BP_PREF_AUTO_LPM_NIGHT_START] integerValue] : 22;
+    self.autoLpmNightEndHour = (prefs[BP_PREF_AUTO_LPM_NIGHT_END] != nil)
+        ? [prefs[BP_PREF_AUTO_LPM_NIGHT_END] integerValue] : 7;
+    self.autoLpmMaxPercent = [prefs[BP_PREF_AUTO_LPM_MAX_PERCENT] integerValue];
+
     if (!self.autoLpmOnLock) {
         [self.autoLpmTimer invalidate];
         self.autoLpmTimer = nil;
     }
     self.autoLpmThreshold = [prefs[BP_PREF_AUTO_LPM_THRESHOLD] integerValue];
     self.reduceMotionEnabled = [prefs[BP_PREF_REDUCE_MOTION] boolValue];
+    self.limitFrameRate60Hz = [prefs[BP_PREF_LIMIT_FRAME_RATE] boolValue];
 
     if (prefs[BP_PREF_STANDBY_TRACKING] != nil) {
         self.standbyTrackingEnabled = [prefs[BP_PREF_STANDBY_TRACKING] boolValue];
@@ -316,10 +397,13 @@ static void BPApplyReduceMotion(BOOL enabled) {
 }
 
 - (void)applyPowerProfileHooks {
-    // Apply Reduce Motion preference immediately if set
+    // Apply Reduce Motion and 60Hz Limit preferences immediately if set
     NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:BPPreferencesPath()];
     if (prefs[BP_PREF_REDUCE_MOTION] != nil) {
         BPApplyReduceMotion(self.reduceMotionEnabled);
+    }
+    if (prefs[BP_PREF_LIMIT_FRAME_RATE] != nil) {
+        BPApplyLimitFrameRate(self.limitFrameRate60Hz);
     }
 
     // Check battery threshold Auto-LPM when unlocked
@@ -329,6 +413,19 @@ static void BPApplyReduceMotion(BOOL enabled) {
 }
 
 #pragma mark - Lock / Unlock Standby Tracker & Auto-LPM
+
+- (BOOL)shouldEngageStandbyLPMForSample:(BPLiveBatterySample)sample {
+    if (!self.autoLpmOnLock || !sample.valid || !sample.hasExternalState || sample.externalConnected) {
+        return NO;
+    }
+    if (self.autoLpmMaxPercent > 0 && sample.percent > self.autoLpmMaxPercent) {
+        return NO;
+    }
+    if (self.autoLpmNightOnly && !BPIsWithinNightWindow(self.autoLpmNightStartHour, self.autoLpmNightEndHour)) {
+        return NO;
+    }
+    return YES;
+}
 
 - (void)handleDeviceLocked {
     BPLiveBatterySample sample = BPReadQuickBatterySample();
@@ -341,12 +438,16 @@ static void BPApplyReduceMotion(BOOL enabled) {
 
     [self.autoLpmTimer invalidate];
     self.autoLpmTimer = nil;
-    if (self.autoLpmOnLock && self.hasLockSnapshot && !self.lpmWasEnabledBeforeLock) {
-        self.autoLpmTimer = [NSTimer scheduledTimerWithTimeInterval:120.0
-                                                            target:self
-                                                          selector:@selector(enableStandbyLPM:)
-                                                          userInfo:nil
-                                                           repeats:NO];
+    if (self.hasLockSnapshot && !self.lpmWasEnabledBeforeLock && [self shouldEngageStandbyLPMForSample:sample]) {
+        if (self.autoLpmDelaySec <= 0) {
+            self.lpmManagedByStandby = BPSetLowPowerMode(YES);
+        } else {
+            self.autoLpmTimer = [NSTimer scheduledTimerWithTimeInterval:(NSTimeInterval)self.autoLpmDelaySec
+                                                                target:self
+                                                              selector:@selector(enableStandbyLPM:)
+                                                              userInfo:nil
+                                                               repeats:NO];
+        }
     }
 }
 
@@ -356,7 +457,7 @@ static void BPApplyReduceMotion(BOOL enabled) {
     if (!self.deviceLocked || !self.autoLpmOnLock || BPIsLowPowerModeActive()) return;
 
     BPLiveBatterySample sample = BPReadQuickBatterySample();
-    if (sample.valid && sample.hasExternalState && !sample.externalConnected) {
+    if ([self shouldEngageStandbyLPMForSample:sample]) {
         self.lpmManagedByStandby = BPSetLowPowerMode(YES);
     }
 }

@@ -31,10 +31,8 @@ extern char **environ;
     notify_post(BP_NOTIFY_POWER_PROFILE);
 }
 
-+ (nullable NSData *)fetchTelemetryJSONWithSampleMs:(NSUInteger)sampleMs
-                                              limit:(NSUInteger)limit
-                                    includePowerlog:(BOOL)includePowerlog
-                                              error:(NSError * _Nullable * _Nullable)error {
++ (nullable NSData *)runHelperWithArguments:(NSArray<NSString *> *)arguments
+                                      error:(NSError * _Nullable * _Nullable)error {
     NSString *helperPath = [self helperBinaryPath];
     if (![[NSFileManager defaultManager] isExecutableFileAtPath:helperPath]) {
         if (error) {
@@ -61,21 +59,23 @@ extern char **environ;
     posix_spawn_file_actions_adddup2(&actions, outPipe[1], STDOUT_FILENO);
     posix_spawn_file_actions_addclose(&actions, outPipe[1]);
 
-    NSString *sampleArg = [NSString stringWithFormat:@"%lu", (unsigned long)sampleMs];
-    NSString *limitArg  = [NSString stringWithFormat:@"%lu", (unsigned long)limit];
-
-    const char *argv[10];
-    int argc = 0;
-    argv[argc++] = helperPath.fileSystemRepresentation;
-    argv[argc++] = "--json";
-    argv[argc++] = "--sample-ms";
-    argv[argc++] = sampleArg.UTF8String;
-    argv[argc++] = "--limit";
-    argv[argc++] = limitArg.UTF8String;
-    if (!includePowerlog) {
-        argv[argc++] = "--skip-powerlog";
+    NSUInteger totalArgs = 1 + arguments.count;
+    const char **argv = (const char **)calloc(totalArgs + 1, sizeof(const char *));
+    if (!argv) {
+        posix_spawn_file_actions_destroy(&actions);
+        close(outPipe[0]);
+        close(outPipe[1]);
+        if (error) {
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENOMEM userInfo:nil];
+        }
+        return nil;
     }
-    argv[argc] = NULL;
+
+    argv[0] = helperPath.fileSystemRepresentation;
+    for (NSUInteger i = 0; i < arguments.count; i++) {
+        argv[i + 1] = arguments[i].UTF8String;
+    }
+    argv[totalArgs] = NULL;
 
     pid_t childPid = 0;
     int spawnRes = posix_spawn(&childPid,
@@ -85,6 +85,7 @@ extern char **environ;
                                (char * const *)argv,
                                environ);
 
+    free(argv);
     posix_spawn_file_actions_destroy(&actions);
     close(outPipe[1]);
 
@@ -123,6 +124,42 @@ extern char **environ;
     }
 
     return output;
+}
+
++ (nullable NSData *)fetchTelemetryJSONWithSampleMs:(NSUInteger)sampleMs
+                                              limit:(NSUInteger)limit
+                                    includePowerlog:(BOOL)includePowerlog
+                                              error:(NSError * _Nullable * _Nullable)error {
+    NSMutableArray<NSString *> *args = [NSMutableArray arrayWithArray:@[
+        @"--json",
+        @"--sample-ms", [NSString stringWithFormat:@"%lu", (unsigned long)sampleMs],
+        @"--limit", [NSString stringWithFormat:@"%lu", (unsigned long)limit]
+    ]];
+    if (!includePowerlog) {
+        [args addObject:@"--skip-powerlog"];
+    }
+    return [self runHelperWithArguments:args error:error];
+}
+
++ (nullable NSData *)toggleTweakFileName:(NSString *)fileName
+                                  enable:(BOOL)enable
+                                   error:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[
+        @"--toggle-tweak", fileName,
+        enable ? @"--enable" : @"--disable"
+    ] error:error];
+}
+
++ (nullable NSData *)restoreManagedTweaksWithError:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[@"--restore-tweaks"] error:error];
+}
+
++ (nullable NSData *)fetchManagedTweakChangesWithError:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[@"--tweak-changes"] error:error];
+}
+
++ (nullable NSData *)triggerRespringWithError:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[@"--respring"] error:error];
 }
 
 @end

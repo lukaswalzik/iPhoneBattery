@@ -21,6 +21,15 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)executeRespringWithMethodOut:(NSString * _Nullable * _Nullable)methodOut
                             errorOut:(NSString * _Nullable * _Nullable)errorOut;
 
+/// Returns YES if a process name is a critical iOS/jailbreak core process that must not be killed.
++ (BOOL)isProtectedProcessName:(NSString *)processName;
+
+/// Safely sends SIGKILL to a non-critical runaway process by PID (requires root).
++ (NSDictionary<NSString *, id> *)terminateProcessWithPID:(pid_t)pid;
+
+/// Clears the recorded standby session log (BPStandbyLogPath) to start a fresh baseline.
++ (NSDictionary<NSString *, id> *)clearStandbyLog;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -15,6 +15,23 @@
 - (BOOL)setPowerMode:(long long)mode error:(NSError **)error;
 @end
 
+@interface _PMLowPowerMode : NSObject
++ (instancetype)sharedInstance;
+- (long long)getPowerMode;
+- (BOOL)setPowerMode:(long long)mode fromSource:(NSString *)source;
+@end
+
+@interface PCPersistentTimer : NSObject
+- (instancetype)initWithTimeInterval:(NSTimeInterval)timeInterval
+                   serviceIdentifier:(NSString *)serviceIdentifier
+                              target:(id)target
+                            selector:(SEL)selector
+                            userInfo:(id)userInfo;
+@property (nonatomic, assign) BOOL minimumEarlyFireProportion;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop;
+- (void)invalidate;
+@end
+
 typedef void (*bp_AXSSetReduceMotionEnabled_fn)(Boolean enabled);
 
 #pragma mark - Lightweight IOKit Live Reader (Zero-Dependency)
@@ -121,7 +138,20 @@ static BPLiveBatterySample BPReadQuickBatterySample(void) {
     return sample;
 }
 
-#pragma mark - System Power Controls (CoreDuet LPM & Accessibility)
+#pragma mark - System Power Controls (LowPowerMode / CoreDuet LPM & Accessibility)
+
+static _PMLowPowerMode *BPGetPMLowPowerMode(void) {
+    static Class pmClass = Nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/LowPowerMode.framework/LowPowerMode", RTLD_LAZY);
+        pmClass = NSClassFromString(@"_PMLowPowerMode");
+    });
+    if (pmClass && [pmClass respondsToSelector:@selector(sharedInstance)]) {
+        return [pmClass sharedInstance];
+    }
+    return nil;
+}
 
 static _CDBatterySaver *BPGetBatterySaver(void) {
     static Class saverClass = Nil;
@@ -137,6 +167,10 @@ static _CDBatterySaver *BPGetBatterySaver(void) {
 }
 
 static BOOL BPIsLowPowerModeActive(void) {
+    _PMLowPowerMode *pm = BPGetPMLowPowerMode();
+    if (pm && [pm respondsToSelector:@selector(getPowerMode)]) {
+        return ([pm getPowerMode] == 1);
+    }
     _CDBatterySaver *saver = BPGetBatterySaver();
     if (saver && [saver respondsToSelector:@selector(getPowerMode)]) {
         return ([saver getPowerMode] == 1);
@@ -145,12 +179,21 @@ static BOOL BPIsLowPowerModeActive(void) {
 }
 
 static BOOL BPSetLowPowerMode(BOOL enabled) {
-    _CDBatterySaver *saver = BPGetBatterySaver();
-    if (!saver || ![saver respondsToSelector:@selector(setPowerMode:error:)]) {
-        return NO;
+    long long targetMode = enabled ? 1 : 0;
+    _PMLowPowerMode *pm = BPGetPMLowPowerMode();
+    if (pm && [pm respondsToSelector:@selector(setPowerMode:fromSource:)]) {
+        if ([pm setPowerMode:targetMode fromSource:@"SpringBoard"]) {
+            return YES;
+        }
     }
-    NSError *err = nil;
-    return [saver setPowerMode:(enabled ? 1 : 0) error:&err];
+    _CDBatterySaver *saver = BPGetBatterySaver();
+    if (saver && [saver respondsToSelector:@selector(setPowerMode:error:)]) {
+        NSError *err = nil;
+        if ([saver setPowerMode:targetMode error:&err]) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
 static void BPApplyReduceMotion(BOOL enabled) {
@@ -268,6 +311,7 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 @property (nonatomic, assign) NSTimeInterval lockTimestamp;
 @property (nonatomic, assign) uint64_t lockUptime;
 @property (nonatomic, strong) NSTimer *autoLpmTimer;
+@property (nonatomic, strong) id autoLpmPersistentTimer;
 @property (nonatomic, assign) BPLiveBatterySample lockSample;
 @property (nonatomic, assign) BOOL lpmWasEnabledBeforeLock;
 @property (nonatomic, assign) BOOL lpmManagedByStandby;
@@ -351,6 +395,34 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
             [self updateHUDLifecycle];
         }
     });
+
+    // Observe battery percentage & power-source changes so threshold Auto-LPM activates immediately
+    int pctToken = 0;
+    notify_register_dispatch("com.apple.system.powersources.percent", &pctToken, dispatch_get_main_queue(), ^(int token) {
+        if (!self.deviceLocked && self.autoLpmThreshold > 0) {
+            [self evaluateThresholdLPMWithSample:BPReadQuickBatterySample()];
+        }
+    });
+
+    int srcToken = 0;
+    notify_register_dispatch("com.apple.system.powersources.source", &srcToken, dispatch_get_main_queue(), ^(int token) {
+        BPLiveBatterySample sample = BPReadQuickBatterySample();
+        if (sample.valid && sample.hasExternalState && sample.externalConnected) {
+            [self cancelAutoLpmTimers];
+        }
+        if (!self.deviceLocked && self.autoLpmThreshold > 0) {
+            [self evaluateThresholdLPMWithSample:sample];
+        }
+    });
+}
+
+- (void)cancelAutoLpmTimers {
+    [self.autoLpmTimer invalidate];
+    self.autoLpmTimer = nil;
+    if (self.autoLpmPersistentTimer && [self.autoLpmPersistentTimer respondsToSelector:@selector(invalidate)]) {
+        [self.autoLpmPersistentTimer invalidate];
+    }
+    self.autoLpmPersistentTimer = nil;
 }
 
 - (void)reloadPreferences {
@@ -379,8 +451,7 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
     self.autoLpmMaxPercent = [prefs[BP_PREF_AUTO_LPM_MAX_PERCENT] integerValue];
 
     if (!self.autoLpmOnLock) {
-        [self.autoLpmTimer invalidate];
-        self.autoLpmTimer = nil;
+        [self cancelAutoLpmTimers];
     }
     self.autoLpmThreshold = [prefs[BP_PREF_AUTO_LPM_THRESHOLD] integerValue];
     self.reduceMotionEnabled = [prefs[BP_PREF_REDUCE_MOTION] boolValue];
@@ -427,6 +498,36 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
     return YES;
 }
 
+- (void)scheduleSleepSafeStandbyLPMTimerWithDelay:(NSTimeInterval)delay {
+    [self cancelAutoLpmTimers];
+
+    static Class pcTimerClass = Nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/PersistentConnection.framework/PersistentConnection", RTLD_LAZY);
+        pcTimerClass = NSClassFromString(@"PCPersistentTimer");
+    });
+
+    if (pcTimerClass && [pcTimerClass instancesRespondToSelector:@selector(initWithTimeInterval:serviceIdentifier:target:selector:userInfo:)]) {
+        PCPersistentTimer *pt = [[pcTimerClass alloc] initWithTimeInterval:delay
+                                                         serviceIdentifier:@"com.lukaswalzik.batterypulse.standbylpm"
+                                                                    target:self
+                                                                  selector:@selector(enableStandbyLPM:)
+                                                                  userInfo:nil];
+        if (pt && [pt respondsToSelector:@selector(scheduleInRunLoop:)]) {
+            [pt scheduleInRunLoop:[NSRunLoop mainRunLoop]];
+            self.autoLpmPersistentTimer = pt;
+            return;
+        }
+    }
+
+    self.autoLpmTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                         target:self
+                                                       selector:@selector(enableStandbyLPM:)
+                                                       userInfo:nil
+                                                        repeats:NO];
+}
+
 - (void)handleDeviceLocked {
     BPLiveBatterySample sample = BPReadQuickBatterySample();
     self.lockSample = sample;
@@ -436,24 +537,19 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
     self.lpmWasEnabledBeforeLock = BPIsLowPowerModeActive();
     self.lpmManagedByStandby = NO;
 
-    [self.autoLpmTimer invalidate];
-    self.autoLpmTimer = nil;
+    [self cancelAutoLpmTimers];
     if (self.hasLockSnapshot && !self.lpmWasEnabledBeforeLock && [self shouldEngageStandbyLPMForSample:sample]) {
         if (self.autoLpmDelaySec <= 0) {
             self.lpmManagedByStandby = BPSetLowPowerMode(YES);
         } else {
-            self.autoLpmTimer = [NSTimer scheduledTimerWithTimeInterval:(NSTimeInterval)self.autoLpmDelaySec
-                                                                target:self
-                                                              selector:@selector(enableStandbyLPM:)
-                                                              userInfo:nil
-                                                               repeats:NO];
+            [self scheduleSleepSafeStandbyLPMTimerWithDelay:(NSTimeInterval)self.autoLpmDelaySec];
         }
     }
 }
 
-- (void)enableStandbyLPM:(NSTimer *)timer {
-    if (self.autoLpmTimer != timer) return;
-    self.autoLpmTimer = nil;
+- (void)enableStandbyLPM:(id)timer {
+    if (timer != self.autoLpmTimer && timer != self.autoLpmPersistentTimer) return;
+    [self cancelAutoLpmTimers];
     if (!self.deviceLocked || !self.autoLpmOnLock || BPIsLowPowerModeActive()) return;
 
     BPLiveBatterySample sample = BPReadQuickBatterySample();
@@ -463,8 +559,7 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 }
 
 - (void)handleDeviceUnlocked {
-    [self.autoLpmTimer invalidate];
-    self.autoLpmTimer = nil;
+    [self cancelAutoLpmTimers];
 
     BPLiveBatterySample unlockSample = BPReadQuickBatterySample();
     NSTimeInterval unlockTimestamp = [[NSDate date] timeIntervalSince1970];
@@ -587,8 +682,8 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
         }
 
         [sessions insertObject:session atIndex:0];
-        if (sessions.count > 50) {
-            [sessions removeObjectsInRange:NSMakeRange(50, sessions.count - 50)];
+        if (sessions.count > 500) {
+            [sessions removeObjectsInRange:NSMakeRange(500, sessions.count - 500)];
         }
 
         NSData *outData = [NSJSONSerialization dataWithJSONObject:sessions options:0 error:nil];

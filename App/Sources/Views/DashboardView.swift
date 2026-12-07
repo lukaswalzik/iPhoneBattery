@@ -2,6 +2,10 @@ import SwiftUI
 
 struct DashboardView: View {
     @EnvironmentObject var telemetry: TelemetryStore
+    @EnvironmentObject var tweakManager: TweakManagerStore
+
+    @State private var powerlogRange: Int = 0 // 0 = 24h, 1 = 7 Tage
+    @State private var showClearStandbyConfirm: Bool = false
 
     var body: some View {
         NavigationView {
@@ -78,6 +82,13 @@ struct DashboardView: View {
                         }
                     }
                 }
+            }
+            .confirmationDialog("Standby-Verlauf zurücksetzen?", isPresented: $showClearStandbyConfirm, titleVisibility: .visible) {
+                Button("Verlauf leeren", role: .destructive) {
+                    Task { await tweakManager.clearStandbyHistory(telemetry: telemetry) }
+                }
+            } message: {
+                Text("Löscht alle bisherigen Standby-Phasen, damit nach Änderungen sofort eine saubere neue Messung startet.")
             }
         }
         .navigationViewStyle(.stack)
@@ -259,6 +270,15 @@ struct DashboardView: View {
                     Text("\(st.sessionCount) Phasen")
                         .font(.caption2)
                         .foregroundColor(.secondary)
+                    Button {
+                        showClearStandbyConfirm = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(tweakManager.isBusy)
                 }
             }
 
@@ -395,11 +415,12 @@ struct DashboardView: View {
     }
 
     private func powerlogCard(_ pl: PowerlogSummary) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let has7d = (pl.dailyTrend7d?.count ?? 0) > 1
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: "chart.bar.doc.horizontal.fill")
                     .foregroundColor(.cyan)
-                Text("Apple Powerlog (24h)")
+                Text("Apple Powerlog")
                     .font(.headline)
                 Spacer()
                 if let ts = telemetry.lastPowerlogFetch {
@@ -414,60 +435,128 @@ struct DashboardView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
-                Text("Anteile beziehen sich auf die erfasste Energie. Das Fenster endet am jüngsten Eintrag der jeweiligen Tabelle.")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                if let curve = pl.batteryCurve24h, curve.count >= 2 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Akku-Verlauf (bis zu 24 h)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(.secondary)
-                        PowerlogCurveView(points: curve)
-                            .frame(height: 68)
+                if has7d {
+                    Picker("Zeitraum", selection: $powerlogRange) {
+                        Text("Letzte 24 h").tag(0)
+                        Text("7-Tage-Trend").tag(1)
                     }
+                    .pickerStyle(.segmented)
                 }
 
-                if let subs = pl.subsystems, !subs.isEmpty {
-                    Divider().opacity(0.25)
-                    Text("Hardware-Subsysteme (Anteil 24h)")
-                        .font(.caption.weight(.semibold))
+                if powerlogRange == 1, let trend = pl.dailyTrend7d, !trend.isEmpty {
+                    let spanStr = String(format: "%.1f", pl.spanDays ?? Double(trend.count))
+                    Text("Tagesvergleich aus CurrentPowerlog.PLSQL (\(spanStr) Tage erfasst). Balken zeigen die relative Gesamtenergie pro Tag.")
+                        .font(.caption2)
                         .foregroundColor(.secondary)
-                    ForEach(subs.prefix(6)) { sub in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack {
-                                Text(sub.name)
-                                    .font(.caption)
-                                Spacer()
-                                Text(String(format: "%.1f%%", sub.percent))
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                            }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.gray.opacity(0.2))
-                                    Capsule()
-                                        .fill(subsystemColor(sub.name))
-                                        .frame(width: geo.size.width * CGFloat(min(1.0, max(0.02, sub.percent / 100.0))))
+
+                    let maxDayEnergy = max(1.0, trend.map(\.totalEnergy).max() ?? 1.0)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(trend) { day in
+                            let frac = max(0.05, min(1.0, day.totalEnergy / maxDayEnergy))
+                            let barColor: Color = day.daysAgo == 0 ? .cyan : (frac >= 0.85 ? .orange : .indigo)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(day.dayLabelDE)
+                                        .font(.caption.weight(day.daysAgo == 0 ? .bold : .semibold))
+                                    Spacer()
+                                    if !day.topConsumer.isEmpty {
+                                        Text("\(day.topConsumer) (\(String(format: "%.0f", day.topConsumerPercent))%)")
+                                            .font(.caption2)
+                                            .foregroundColor(day.topConsumerPercent >= 20 ? .orange : .secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.gray.opacity(0.2))
+                                        Capsule()
+                                            .fill(barColor)
+                                            .frame(width: geo.size.width * CGFloat(frac))
+                                    }
+                                }
+                                .frame(height: 6)
+                                if !day.topSubsystem.isEmpty {
+                                    Text("Top-Subsystem: \(day.topSubsystem) (\(String(format: "%.0f", day.topSubsystemPercent))%)")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
                                 }
                             }
-                            .frame(height: 5)
                         }
                     }
-                }
 
-                if let nodes = pl.topNodes, !nodes.isEmpty {
-                    Divider().opacity(0.25)
-                    Text("Führende Powerlog-Einträge")
-                        .font(.caption.weight(.semibold))
+                    if let nodes7d = pl.topNodes7d, !nodes7d.isEmpty {
+                        Divider().opacity(0.25)
+                        Text("Top-Verbraucher gesamt (bis zu 7 Tage)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        ForEach(nodes7d.prefix(8)) { node in
+                            HStack {
+                                Text(node.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(String(format: "%.1f%%", node.percent))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(node.percent >= 15 ? .orange : .primary)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Anteile beziehen sich auf die erfasste Energie. Das Fenster endet am jüngsten Eintrag der jeweiligen Tabelle.")
+                        .font(.caption2)
                         .foregroundColor(.secondary)
-                    ForEach(nodes.prefix(8)) { node in
-                        HStack {
-                            Text(node.name)
-                                .font(.caption)
-                                .lineLimit(1)
-                            Spacer()
-                            Text(String(format: "%.1f%%", node.percent))
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundColor(node.percent >= 15 ? .orange : .primary)
+                    if let curve = pl.batteryCurve24h, curve.count >= 2 {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Akku-Verlauf (bis zu 24 h)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.secondary)
+                            PowerlogCurveView(points: curve)
+                                .frame(height: 68)
+                        }
+                    }
+
+                    if let subs = pl.subsystems, !subs.isEmpty {
+                        Divider().opacity(0.25)
+                        Text("Hardware-Subsysteme (Anteil 24h)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        ForEach(subs.prefix(6)) { sub in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(sub.name)
+                                        .font(.caption)
+                                    Spacer()
+                                    Text(String(format: "%.1f%%", sub.percent))
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                }
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.gray.opacity(0.2))
+                                        Capsule()
+                                            .fill(subsystemColor(sub.name))
+                                            .frame(width: geo.size.width * CGFloat(min(1.0, max(0.02, sub.percent / 100.0))))
+                                    }
+                                }
+                                .frame(height: 5)
+                            }
+                        }
+                    }
+
+                    if let nodes = pl.topNodes, !nodes.isEmpty {
+                        Divider().opacity(0.25)
+                        Text("Führende Powerlog-Einträge (24h)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                        ForEach(nodes.prefix(8)) { node in
+                            HStack {
+                                Text(node.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(String(format: "%.1f%%", node.percent))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundColor(node.percent >= 15 ? .orange : .primary)
+                            }
                         }
                     }
                 }

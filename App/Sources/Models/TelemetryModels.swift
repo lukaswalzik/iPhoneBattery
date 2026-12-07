@@ -12,6 +12,7 @@ struct TelemetrySnapshot: Codable {
     let processSummary: ProcessSummary?
     let processes: [ProcessTelemetry]?
     let tweaks: [TweakInfo]?
+    let launchDaemons: [LaunchDaemonInfo]?
     let crashes: CrashReport?
     let standby: StandbySummary?
     let powerlog: PowerlogSummary?
@@ -149,6 +150,17 @@ struct ProcessTelemetry: Codable, Identifiable {
         default:            return .gray
         }
     }
+
+    var isProtectedFromKill: Bool {
+        if pid <= 1 { return true }
+        let protectedNames: Set<String> = [
+            "kernel_task", "launchd", "springboard", "backboardd", "runningboardd",
+            "windowserver", "securityd", "powerd", "usereventagent", "fseventsd",
+            "notifyd", "cfprefsd", "configd", "watchdogd", "thermalmonitord",
+            "trustd", "amfid", "batterypulse", "battmon"
+        ]
+        return protectedNames.contains(name.lowercased())
+    }
 }
 
 struct TweakMatchedProcess: Codable, Identifiable {
@@ -222,6 +234,25 @@ struct TweakChangeRecord: Codable, Identifiable {
     var id: String { key }
 }
 
+struct LaunchDaemonInfo: Codable, Identifiable {
+    let label: String
+    let fileName: String
+    let program: String
+    let execName: String
+    let enabled: Bool
+    let runAtLoad: Bool
+    let keepAlive: Bool
+    let running: Bool
+    let pid: Int
+    let cpuPercent: Double
+    let systemCpuPercent: Double
+    let totalCpuSec: Double
+    let uptimeSec: Double
+    let physFootprintMB: Double
+
+    var id: String { fileName }
+}
+
 struct TweakActionResponse: Codable {
     let ok: Bool
     let error: String?
@@ -236,6 +267,9 @@ struct TweakActionResponse: Codable {
     let failed: [String]?
     let method: String?
     let count: Int?
+    let pid: Int?
+    let signal: String?
+    let cleared: Bool?
     let changes: [TweakChangeRecord]?
 }
 
@@ -297,13 +331,35 @@ struct StandbySession: Codable, Identifiable {
     var id: Double { startTimestamp }
 }
 
+struct PowerlogDaySummary: Codable, Identifiable {
+    let daysAgo: Int
+    let totalEnergy: Double
+    let topSubsystem: String
+    let topSubsystemPercent: Double
+    let topConsumer: String
+    let topConsumerPercent: Double
+
+    var id: Int { daysAgo }
+
+    var dayLabelDE: String {
+        switch daysAgo {
+        case 0: return "Letzte 24h"
+        case 1: return "Vor 1 Tag"
+        default: return "Vor \(daysAgo) Tagen"
+        }
+    }
+}
+
 struct PowerlogSummary: Codable {
     let available: Bool
     let error: String?
     let path: String?
     let totalEnergy24h: Double?
+    let spanDays: Double?
     let subsystems: [PowerlogSubsystem]?
     let topNodes: [PowerlogNode]?
+    let dailyTrend7d: [PowerlogDaySummary]?
+    let topNodes7d: [PowerlogNode]?
     let batteryCurve24h: [PowerlogBatteryPoint]?
 }
 

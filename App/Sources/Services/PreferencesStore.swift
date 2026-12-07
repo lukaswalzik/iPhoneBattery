@@ -61,7 +61,7 @@ final class PreferencesStore: ObservableObject {
         switch preset {
         case "balanced":
             autoLpmOnLock = true
-            autoLpmDelaySec = 300
+            autoLpmDelaySec = 120
             autoLpmNightOnly = false
             autoLpmMaxPercent = 85
             autoLpmThreshold = 30
@@ -69,7 +69,7 @@ final class PreferencesStore: ObservableObject {
             limitFrameRate60Hz = false
         case "eco":
             autoLpmOnLock = true
-            autoLpmDelaySec = 120
+            autoLpmDelaySec = 0
             autoLpmNightOnly = false
             autoLpmMaxPercent = 0
             autoLpmThreshold = 40
@@ -77,7 +77,7 @@ final class PreferencesStore: ObservableObject {
             limitFrameRate60Hz = false
         case "ultra":
             autoLpmOnLock = true
-            autoLpmDelaySec = 60
+            autoLpmDelaySec = 0
             autoLpmNightOnly = false
             autoLpmMaxPercent = 0
             autoLpmThreshold = 60

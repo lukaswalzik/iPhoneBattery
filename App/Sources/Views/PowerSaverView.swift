@@ -5,10 +5,12 @@ struct PowerSaverView: View {
     @EnvironmentObject var telemetry: TelemetryStore
     @EnvironmentObject var prefs: PreferencesStore
     @EnvironmentObject private var daemonTests: DaemonTestStore
+    @EnvironmentObject private var tweakManager: TweakManagerStore
 
     @State private var showShareSheet: Bool = false
     @State private var shareItems: [Any] = []
     @State private var copiedFeedback: Bool = false
+    @State private var showClearStandbyConfirm: Bool = false
 
     var body: some View {
         NavigationView {
@@ -18,16 +20,16 @@ struct PowerSaverView: View {
                     footer: Text("Profile setzen Auto-LPM, Verzögerung, Schwellenwert und Display-Optionen sofort live ohne Respring.")
                 ) {
                     HStack(spacing: 8) {
-                        profileChip("Ausgeglichen", id: "balanced", subtitle: "5m · 30%", color: .cyan)
-                        profileChip("Alltag Sparsam", id: "eco", subtitle: "2m · 40%", color: .green)
-                        profileChip("Max Akku", id: "ultra", subtitle: "1m · 60%", color: .orange)
+                        profileChip("Ausgeglichen", id: "balanced", subtitle: "2m · 30%", color: .cyan)
+                        profileChip("Alltag Sparsam", id: "eco", subtitle: "Sofort · 40%", color: .green)
+                        profileChip("Max Akku", id: "ultra", subtitle: "Sofort · 60%", color: .orange)
                     }
                     .padding(.vertical, 4)
                 }
 
                 Section(
-                    header: Text("Aktive Stromspar-Automatik (Tweak v0.5)"),
-                    footer: Text("Auto-LPM dämpft gezielt den Nachlauf nach dem Sperren (ohne Ladegerät) und stellt beim Entsperren den vorigen Modus wieder her.")
+                    header: Text("Aktive Stromspar-Automatik (Tweak v0.6)"),
+                    footer: Text("Nutzt auf iOS 16 direkt _PMLowPowerMode und sleep-sichere Timer (PCPersistentTimer), reagiert automatisch auf Akkustand-Änderungen und stellt beim Entsperren sauber wieder her.")
                 ) {
                     HStack {
                         Label("Tweak-Status", systemImage: prefs.tweakInstalled ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -43,9 +45,9 @@ struct PowerSaverView: View {
 
                     if prefs.autoLpmOnLock {
                         Picker("Verzögerung nach Sperren", selection: $prefs.autoLpmDelaySec) {
-                            Text("Sofort (0 Sek.)").tag(0)
+                            Text("Sofort (0 Sek. · Empfohlen)").tag(0)
                             Text("1 Min.").tag(60)
-                            Text("2 Min. (Empfohlen)").tag(120)
+                            Text("2 Min.").tag(120)
                             Text("5 Min.").tag(300)
                             Text("10 Min.").tag(600)
                         }
@@ -93,8 +95,15 @@ struct PowerSaverView: View {
                     }
                     .onChange(of: prefs.autoLpmThreshold) { _ in prefs.save(notifyProfile: true) }
 
-                    Toggle("Standby-Phasen aufzeichnen", isOn: $prefs.standbyTrackingEnabled)
+                    Toggle("Standby-Phasen aufzeichnen (bis 500)", isOn: $prefs.standbyTrackingEnabled)
                         .onChange(of: prefs.standbyTrackingEnabled) { _ in prefs.save() }
+
+                    Button(role: .destructive) {
+                        showClearStandbyConfirm = true
+                    } label: {
+                        Label("Standby-Verlauf zurücksetzen", systemImage: "trash")
+                    }
+                    .disabled(tweakManager.isBusy)
                 }
 
                 Section(
@@ -214,12 +223,19 @@ struct PowerSaverView: View {
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.5.0")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.6.0")
                 }
             }
             .navigationTitle("Steuerung")
             .sheet(isPresented: $showShareSheet) {
                 ShareSheet(activityItems: shareItems)
+            }
+            .confirmationDialog("Standby-Verlauf zurücksetzen?", isPresented: $showClearStandbyConfirm, titleVisibility: .visible) {
+                Button("Verlauf leeren", role: .destructive) {
+                    Task { await tweakManager.clearStandbyHistory(telemetry: telemetry) }
+                }
+            } message: {
+                Text("Löscht alle bisherigen Standby-Phasen, damit nach Änderungen sofort eine saubere neue Messung startet.")
             }
         }
         .navigationViewStyle(.stack)

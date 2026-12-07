@@ -6,7 +6,7 @@
 // Package & Bundle Identifiers
 #define BP_BUNDLE_ID            @"com.lukaswalzik.batterypulse"
 #define BP_PREFS_DOMAIN         @"com.lukaswalzik.batterypulse"
-#define BP_VERSION_STRING       @"0.5.0"
+#define BP_VERSION_STRING       @"0.6.0"
 
 // Darwin Notification Names (App <-> Tweak IPC)
 #define BP_NOTIFY_PREFS_CHANGED "com.lukaswalzik.batterypulse.prefsChanged"
@@ -57,6 +57,10 @@ static inline NSString *BPHelperBinaryPath(void) {
 
 static inline NSString *BPTweaksDirectoryPath(void) {
     return BPRootPath(@"/Library/MobileSubstrate/DynamicLibraries");
+}
+
+static inline NSString *BPLaunchDaemonsDirectoryPath(void) {
+    return BPRootPath(@"/Library/LaunchDaemons");
 }
 
 #endif /* BP_TELEMETRY_TYPES_H */

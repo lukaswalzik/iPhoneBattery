@@ -198,10 +198,13 @@ static double BPMaxTimestampForTable(sqlite3 *db, NSString *tableName) {
         }
     }
 
-    // 2. Query 24h Energy from PLAccountingOperator_Aggregate_RootNodeEnergy
+    // 2. Query 24h & 7d Energy from PLAccountingOperator_Aggregate_RootNodeEnergy
     NSMutableArray<NSDictionary<NSString *, id> *> *subsystems = [NSMutableArray array];
     NSMutableArray<NSDictionary<NSString *, id> *> *topNodes = [NSMutableArray array];
+    NSMutableArray<NSDictionary<NSString *, id> *> *dailyTrend7d = [NSMutableArray array];
+    NSMutableArray<NSDictionary<NSString *, id> *> *topNodes7d = [NSMutableArray array];
     double totalEnergy24h = 0.0;
+    double spanDays = 0.0;
 
     NSString *energyTable = @"PLAccountingOperator_Aggregate_RootNodeEnergy";
     if (BPTableExists(db, energyTable)) {
@@ -214,8 +217,24 @@ static double BPMaxTimestampForTable(sqlite3 *db, NSString *tableName) {
         if (energyCol && hasTs) {
             double maxTs = BPMaxTimestampForTable(db, energyTable);
             double cutoffTs = maxTs - 86400.0;
+            double cutoff7d = maxTs - (7.0 * 86400.0);
 
-            // 2a. Subsystem breakdown by RootNodeID
+            // Span of recorded energy data in days
+            {
+                NSString *minSql = [NSString stringWithFormat:@"SELECT MIN(timestamp) FROM \"%@\" WHERE %@ > 0;", energyTable, energyCol];
+                sqlite3_stmt *stmt = NULL;
+                if (sqlite3_prepare_v2(db, minSql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+                    if (sqlite3_step(stmt) == SQLITE_ROW) {
+                        double minTs = sqlite3_column_double(stmt, 0);
+                        if (isfinite(minTs) && maxTs > minTs) {
+                            spanDays = MIN(14.0, (maxTs - minTs) / 86400.0);
+                        }
+                    }
+                    sqlite3_finalize(stmt);
+                }
+            }
+
+            // 2a. Subsystem breakdown by RootNodeID (last 24h)
             if (rootCol) {
                 NSString *subSql = [NSString stringWithFormat:
                     @"SELECT %@, SUM(%@) AS totalE FROM \"%@\" "
@@ -271,7 +290,6 @@ static double BPMaxTimestampForTable(sqlite3 *db, NSString *tableName) {
                         double e = sqlite3_column_double(stmt, 1);
                         if (!isfinite(e) || e <= 0) continue;
                         NSString *nName = nodeNames[@(nid)] ?: [NSString stringWithFormat:@"Node #%ld", (long)nid];
-                        // Skip synthetic root/aggregate buckets if obvious
                         if ([nName isEqualToString:@"__Unaccounted__"] || [nName isEqualToString:@"Root"]) {
                             continue;
                         }
@@ -293,6 +311,131 @@ static double BPMaxTimestampForTable(sqlite3 *db, NSString *tableName) {
                     d[@"percent"] = @(round(pct * 10.0) / 10.0);
                     [topNodes addObject:d];
                 }
+            }
+
+            // 2c. 7-day daily trend buckets (0 = last 24h, 1 = 24-48h ago, ..., 6 = 6d ago)
+            NSMutableDictionary<NSNumber *, NSNumber *> *dayTotals = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSNumber *, NSMutableDictionary<NSString *, NSNumber *> *> *daySubMap = [NSMutableDictionary dictionary];
+            if (rootCol) {
+                NSString *daySubSql = [NSString stringWithFormat:
+                    @"SELECT CAST((? - timestamp) / 86400.0 AS INTEGER) AS dayBucket, %@, SUM(%@) AS totalE "
+                    @"FROM \"%@\" WHERE timestamp >= ? AND timestamp <= ? AND %@ > 0 "
+                    @"GROUP BY dayBucket, %@;",
+                    rootCol, energyCol, energyTable, energyCol, rootCol];
+                sqlite3_stmt *stmt = NULL;
+                if (sqlite3_prepare_v2(db, daySubSql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+                    sqlite3_bind_double(stmt, 1, maxTs);
+                    sqlite3_bind_double(stmt, 2, cutoff7d);
+                    sqlite3_bind_double(stmt, 3, maxTs);
+                    while (sqlite3_step(stmt) == SQLITE_ROW) {
+                        NSInteger bucket = sqlite3_column_int(stmt, 0);
+                        NSInteger rid = sqlite3_column_int64(stmt, 1);
+                        double e = sqlite3_column_double(stmt, 2);
+                        if (bucket < 0 || bucket > 6 || !isfinite(e) || e <= 0) continue;
+                        NSNumber *bKey = @(bucket);
+                        dayTotals[bKey] = @([dayTotals[bKey] doubleValue] + e);
+                        NSMutableDictionary *subs = daySubMap[bKey];
+                        if (!subs) {
+                            subs = [NSMutableDictionary dictionary];
+                            daySubMap[bKey] = subs;
+                        }
+                        NSString *friendly = BPFriendlySubsystemName(nodeNames[@(rid)] ?: @"", rid);
+                        subs[friendly] = @([subs[friendly] doubleValue] + e);
+                    }
+                    sqlite3_finalize(stmt);
+                }
+            }
+
+            NSMutableDictionary<NSNumber *, NSString *> *dayTopConsumer = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSNumber *, NSNumber *> *dayTopConsumerEnergy = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSString *, NSNumber *> *agg7dNodes = [NSMutableDictionary dictionary];
+            double totalEnergy7d = 0.0;
+            for (NSNumber *val in dayTotals.allValues) {
+                totalEnergy7d += [val doubleValue];
+            }
+
+            if (nodeCol) {
+                NSString *dayNodeSql = [NSString stringWithFormat:
+                    @"SELECT CAST((? - timestamp) / 86400.0 AS INTEGER) AS dayBucket, %@, SUM(%@) AS totalE "
+                    @"FROM \"%@\" WHERE timestamp >= ? AND timestamp <= ? AND %@ > 0 "
+                    @"GROUP BY dayBucket, %@;",
+                    nodeCol, energyCol, energyTable, energyCol, nodeCol];
+                sqlite3_stmt *stmt = NULL;
+                if (sqlite3_prepare_v2(db, dayNodeSql.UTF8String, -1, &stmt, NULL) == SQLITE_OK) {
+                    sqlite3_bind_double(stmt, 1, maxTs);
+                    sqlite3_bind_double(stmt, 2, cutoff7d);
+                    sqlite3_bind_double(stmt, 3, maxTs);
+                    while (sqlite3_step(stmt) == SQLITE_ROW) {
+                        NSInteger bucket = sqlite3_column_int(stmt, 0);
+                        NSInteger nid = sqlite3_column_int64(stmt, 1);
+                        double e = sqlite3_column_double(stmt, 2);
+                        if (bucket < 0 || bucket > 6 || !isfinite(e) || e <= 0) continue;
+                        NSString *nName = nodeNames[@(nid)] ?: [NSString stringWithFormat:@"Node #%ld", (long)nid];
+                        if ([nName isEqualToString:@"__Unaccounted__"] || [nName isEqualToString:@"Root"]) {
+                            continue;
+                        }
+                        NSNumber *bKey = @(bucket);
+                        if (e > [dayTopConsumerEnergy[bKey] doubleValue]) {
+                            dayTopConsumerEnergy[bKey] = @(e);
+                            dayTopConsumer[bKey] = nName;
+                        }
+                        agg7dNodes[nName] = @([agg7dNodes[nName] doubleValue] + e);
+                    }
+                    sqlite3_finalize(stmt);
+                }
+
+                NSMutableArray<NSDictionary<NSString *, id> *> *sorted7d = [NSMutableArray array];
+                double denom7d = totalEnergy7d > 0.0 ? totalEnergy7d : 1.0;
+                for (NSString *nName in agg7dNodes) {
+                    double e = [agg7dNodes[nName] doubleValue];
+                    double pct = (e / denom7d) * 100.0;
+                    [sorted7d addObject:@{
+                        @"name": nName,
+                        @"energy": @(round(e * 10.0) / 10.0),
+                        @"percent": @(round(pct * 10.0) / 10.0)
+                    }];
+                }
+                [sorted7d sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                    double ea = [a[@"energy"] doubleValue];
+                    double eb = [b[@"energy"] doubleValue];
+                    return (eb > ea) ? NSOrderedDescending : (ea > eb ? NSOrderedAscending : NSOrderedSame);
+                }];
+                NSUInteger limit7d = MIN(sorted7d.count, (NSUInteger)10);
+                for (NSUInteger i = 0; i < limit7d; i++) {
+                    [topNodes7d addObject:sorted7d[i]];
+                }
+            }
+
+            // Build ordered daily trend (oldest -> newest among available days 0..6)
+            for (NSInteger bucket = 6; bucket >= 0; bucket--) {
+                NSNumber *bKey = @(bucket);
+                double dayTotal = [dayTotals[bKey] doubleValue];
+                if (dayTotal <= 0.0) continue;
+
+                NSString *topSubName = @"";
+                double topSubE = 0.0;
+                NSDictionary *subs = daySubMap[bKey];
+                for (NSString *sn in subs) {
+                    double se = [subs[sn] doubleValue];
+                    if (se > topSubE) {
+                        topSubE = se;
+                        topSubName = sn;
+                    }
+                }
+                double topSubPct = (dayTotal > 0.0) ? (topSubE / dayTotal) * 100.0 : 0.0;
+
+                NSString *topCons = dayTopConsumer[bKey] ?: @"";
+                double topConsE = [dayTopConsumerEnergy[bKey] doubleValue];
+                double topConsPct = (dayTotal > 0.0) ? (topConsE / dayTotal) * 100.0 : 0.0;
+
+                [dailyTrend7d addObject:@{
+                    @"daysAgo": @(bucket),
+                    @"totalEnergy": @(round(dayTotal * 10.0) / 10.0),
+                    @"topSubsystem": topSubName,
+                    @"topSubsystemPercent": @(round(topSubPct * 10.0) / 10.0),
+                    @"topConsumer": topCons,
+                    @"topConsumerPercent": @(round(topConsPct * 10.0) / 10.0)
+                }];
             }
         }
     }
@@ -361,14 +504,24 @@ static double BPMaxTimestampForTable(sqlite3 *db, NSString *tableName) {
         };
     }
 
-    return @{
+    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:@{
         @"available": @YES,
         @"path": dbPath,
         @"totalEnergy24h": @(round(totalEnergy24h * 10.0) / 10.0),
         @"subsystems": subsystems,
         @"topNodes": topNodes,
         @"batteryCurve24h": batteryCurve
-    };
+    }];
+    if (spanDays > 0.0) {
+        result[@"spanDays"] = @(round(spanDays * 10.0) / 10.0);
+    }
+    if (dailyTrend7d.count > 0) {
+        result[@"dailyTrend7d"] = dailyTrend7d;
+    }
+    if (topNodes7d.count > 0) {
+        result[@"topNodes7d"] = topNodes7d;
+    }
+    return result;
 }
 
 @end

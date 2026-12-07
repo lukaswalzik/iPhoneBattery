@@ -1,7 +1,10 @@
 #import "BPTweakManager.h"
 #import "BPTelemetryTypes.h"
+#import "BPLibProcCompat.h"
 #import <spawn.h>
 #import <unistd.h>
+#import <signal.h>
+#import <errno.h>
 #import <sys/stat.h>
 
 extern char **environ;
@@ -375,6 +378,115 @@ static NSArray<NSDictionary<NSString *, id> *> *BPJournalEntriesArray(NSDictiona
         *errorOut = @"Weder sbreload noch killall wurde im Jailbreak-Pfad gefunden.";
     }
     return NO;
+}
+
++ (BOOL)isProtectedProcessName:(NSString *)processName {
+    if (processName.length == 0) return YES;
+    NSString *lower = [[processName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    static NSSet<NSString *> *protectedProcs = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        protectedProcs = [NSSet setWithArray:@[
+            @"kernel_task",
+            @"launchd",
+            @"springboard",
+            @"backboardd",
+            @"runningboardd",
+            @"windowserver",
+            @"securityd",
+            @"powerd",
+            @"usereventagent",
+            @"fseventsd",
+            @"notifyd",
+            @"cfprefsd",
+            @"configd",
+            @"watchdogd",
+            @"thermalmonitord",
+            @"trustd",
+            @"amfid",
+            @"batterypulse",
+            @"battmon"
+        ]];
+    });
+    return [protectedProcs containsObject:lower];
+}
+
++ (NSDictionary<NSString *, id> *)terminateProcessWithPID:(pid_t)pid {
+    if (geteuid() != 0) {
+        return @{
+            @"ok": @NO,
+            @"error": @"Root-Rechte (UID 0) erforderlich, um Prozesse zu beenden."
+        };
+    }
+
+    if (pid <= 1 || pid == getpid()) {
+        return @{
+            @"ok": @NO,
+            @"error": @"Ungültige oder geschützte PID."
+        };
+    }
+
+    NSString *procName = @"";
+    NSString *procPath = @"";
+    bp_proc_pidpath_fn fnPidPath = bp_resolve_proc_pidpath();
+    if (fnPidPath) {
+        char pathBuf[PROC_PIDPATHINFO_MAXSIZE];
+        memset(pathBuf, 0, sizeof(pathBuf));
+        if (fnPidPath((int)pid, pathBuf, sizeof(pathBuf)) > 0) {
+            procPath = [NSString stringWithUTF8String:pathBuf] ?: @"";
+            procName = [procPath lastPathComponent] ?: @"";
+        }
+    }
+
+    if (procName.length > 0 && [self isProtectedProcessName:procName]) {
+        return @{
+            @"ok": @NO,
+            @"error": [NSString stringWithFormat:@"%@ ist ein geschützter Systemprozess und kann nicht direkt beendet werden.", procName]
+        };
+    }
+
+    if (kill(pid, 0) != 0 && errno == ESRCH) {
+        return @{
+            @"ok": @NO,
+            @"error": [NSString stringWithFormat:@"Prozess PID %d läuft nicht mehr.", (int)pid]
+        };
+    }
+
+    if (kill(pid, SIGKILL) != 0) {
+        return @{
+            @"ok": @NO,
+            @"error": [NSString stringWithFormat:@"SIGKILL fehlgeschlagen (errno=%d).", errno]
+        };
+    }
+
+    return @{
+        @"ok": @YES,
+        @"pid": @((int)pid),
+        @"name": procName.length > 0 ? procName : [NSString stringWithFormat:@"PID %d", (int)pid],
+        @"signal": @"SIGKILL"
+    };
+}
+
++ (NSDictionary<NSString *, id> *)clearStandbyLog {
+    NSString *path = BPStandbyLogPath();
+    NSString *dir = [path stringByDeletingLastPathComponent];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSData *empty = [@"[]" dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *err = nil;
+    BOOL ok = [empty writeToFile:path options:NSDataWritingAtomic error:&err];
+    if (!ok) {
+        return @{
+            @"ok": @NO,
+            @"error": [NSString stringWithFormat:@"Standby-Verlauf konnte nicht geleert werden: %@", err.localizedDescription ?: @"Unbekannt"]
+        };
+    }
+    chmod(path.fileSystemRepresentation, 0644);
+    return @{
+        @"ok": @YES,
+        @"cleared": @YES
+    };
 }
 
 @end

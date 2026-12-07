@@ -280,11 +280,34 @@ struct ProcessesView: View {
 
 struct ProcessDetailSheet: View {
     let proc: ProcessTelemetry
+    @EnvironmentObject var telemetry: TelemetryStore
+    @EnvironmentObject var tweakManager: TweakManagerStore
     @Environment(\.dismiss) private var dismiss
+    @State private var showKillConfirm: Bool = false
 
     var body: some View {
         NavigationView {
             List {
+                Section(header: Text("Prozess-Steuerung")) {
+                    if proc.isProtectedFromKill {
+                        Label("Geschützter Systemprozess (kann nicht direkt beendet werden)", systemImage: "lock.shield.fill")
+                            .font(.caption)
+                            .foregroundColor(.cyan)
+                    } else {
+                        if proc.cpuPercent >= 50.0 || proc.systemCpuPercent >= 25.0 {
+                            Label("Runaway-CPU erkannt (\(String(format: "%.0f", proc.cpuPercent))% CPU · \(String(format: "%.0f", proc.systemCpuPercent))% Kernel)", systemImage: "flame.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.red)
+                        }
+                        Button(role: .destructive) {
+                            showKillConfirm = true
+                        } label: {
+                            Label("Prozess sofort beenden (SIGKILL)", systemImage: "xmark.octagon.fill")
+                        }
+                        .disabled(tweakManager.isBusy)
+                    }
+                }
+
                 Section(header: Text("Identität")) {
                     row("Prozess", proc.name)
                     row("PID / PPID / UID", "\(proc.pid) / \(proc.ppid) / \(proc.uid)")
@@ -333,6 +356,18 @@ struct ProcessDetailSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Fertig") { dismiss() }
                 }
+            }
+            .confirmationDialog("\(proc.name) (PID \(proc.pid)) sofort beenden?", isPresented: $showKillConfirm, titleVisibility: .visible) {
+                Button("Beenden (SIGKILL)", role: .destructive) {
+                    Task {
+                        let killed = await tweakManager.terminateProcess(pid: proc.pid, name: proc.name, telemetry: telemetry)
+                        if killed {
+                            dismiss()
+                        }
+                    }
+                }
+            } message: {
+                Text("Sendet SIGKILL als Root an PID \(proc.pid). LaunchDaemons mit KeepAlive starten danach sauber frisch neu; deinstallierte Daemons (wie ein hängender nicehelper) verschwinden dauerhaft.")
             }
         }
     }

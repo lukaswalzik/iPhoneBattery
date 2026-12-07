@@ -39,6 +39,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// Triggers a rootless-safe SpringBoard reload (sbreload) via setuid-root battmon.
 + (nullable NSData *)triggerRespringWithError:(NSError * _Nullable * _Nullable)error;
 
+/// Safely terminates a non-critical process by PID (SIGKILL) via setuid-root battmon.
++ (nullable NSData *)terminateProcessWithPID:(int32_t)pid
+                                       error:(NSError * _Nullable * _Nullable)error;
+
+/// Clears the recorded standby session history via battmon.
++ (nullable NSData *)clearStandbyLogWithError:(NSError * _Nullable * _Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

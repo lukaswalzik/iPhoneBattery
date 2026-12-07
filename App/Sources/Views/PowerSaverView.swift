@@ -223,7 +223,7 @@ struct PowerSaverView: View {
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.6.0")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.6.1")
                 }
             }
             .navigationTitle("Steuerung")
@@ -243,30 +243,30 @@ struct PowerSaverView: View {
 
     private func profileChip(_ title: String, id: String, subtitle: String, color: Color) -> some View {
         let active = prefs.powerProfile == id && prefs.autoLpmOnLock
-        return Button {
-            prefs.applyPowerProfilePreset(id)
-        } label: {
-            VStack(spacing: 3) {
-                Text(title)
-                    .font(.caption.weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(subtitle)
-                    .font(.caption2.monospacedDigit())
-                    .opacity(0.85)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 6)
-            .background(active ? color.opacity(0.26) : Color(UIColor.tertiarySystemFill))
-            .foregroundColor(active ? color : .primary)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(active ? color : Color.clear, lineWidth: 1.2)
-            )
-            .cornerRadius(10)
+        return VStack(spacing: 3) {
+            Text(title)
+                .font(.caption.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(subtitle)
+                .font(.caption2.monospacedDigit())
+                .opacity(0.85)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 6)
+        .background(active ? color.opacity(0.26) : Color(UIColor.tertiarySystemFill))
+        .foregroundColor(active ? color : .primary)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(active ? color : Color.clear, lineWidth: 1.2)
+        )
+        .cornerRadius(10)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            prefs.applyPowerProfilePreset(id)
+        }
+        .accessibilityAddTraits(.isButton)
     }
 
     private func infoLine(_ title: String, _ value: String) -> some View {

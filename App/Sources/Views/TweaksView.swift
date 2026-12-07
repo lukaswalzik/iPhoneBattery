@@ -166,7 +166,7 @@ struct TweaksView: View {
                                             .font(.title3)
                                             .foregroundColor(.red)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.borderless)
                                     .disabled(tweakManager.isBusy)
                                 }
                             }
@@ -282,18 +282,18 @@ struct TweaksView: View {
 
     private func chip(_ title: String, key: String) -> some View {
         let active = scopeFilter == key
-        return Button {
-            scopeFilter = key
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(active ? Color.green : Color(UIColor.tertiarySystemFill))
-                .foregroundColor(active ? .black : .primary)
-                .cornerRadius(8)
-        }
-        .buttonStyle(.plain)
+        return Text(title)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(active ? Color.green : Color(UIColor.tertiarySystemFill))
+            .foregroundColor(active ? .black : .primary)
+            .cornerRadius(8)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                scopeFilter = key
+            }
+            .accessibilityAddTraits(.isButton)
     }
 
     private func tweakRow(_ tweak: TweakInfo) -> some View {
@@ -350,7 +350,7 @@ struct TweaksView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
 
             if tweak.isProtected != true {
                 Button {
@@ -360,7 +360,7 @@ struct TweaksView: View {
                         .font(.title3)
                         .foregroundColor(tweak.enabled ? .orange : .green)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .disabled(tweakManager.isBusy)
             }
         }

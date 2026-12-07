@@ -203,18 +203,18 @@ struct ProcessesView: View {
 
     private func filterChip(_ title: String, key: String) -> some View {
         let active = selectedCategory == key
-        return Button {
-            selectedCategory = key
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(active ? Color.green : Color(UIColor.tertiarySystemFill))
-                .foregroundColor(active ? .black : .primary)
-                .cornerRadius(8)
-        }
-        .buttonStyle(.plain)
+        return Text(title)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(active ? Color.green : Color(UIColor.tertiarySystemFill))
+            .foregroundColor(active ? .black : .primary)
+            .cornerRadius(8)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                selectedCategory = key
+            }
+            .accessibilityAddTraits(.isButton)
     }
 
     private func processRow(_ proc: ProcessTelemetry) -> some View {

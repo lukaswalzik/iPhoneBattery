@@ -145,6 +145,73 @@ final class TweakManagerStore: ObservableObject {
         }
     }
 
+    @discardableResult
+    func terminateProcess(pid: Int, name: String, telemetry: TelemetryStore) async -> Bool {
+        guard !isBusy else { return false }
+        isBusy = true
+        errorMessage = nil
+        statusMessage = nil
+
+        let targetPid = Int32(pid)
+        let result: Result<TweakActionResponse, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                let raw = try BPRootRunner.terminateProcess(withPID: targetPid)
+                let decoded = try Self.decodeResponse(raw)
+                return .success(decoded)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        isBusy = false
+
+        switch result {
+        case .success(let resp):
+            if resp.ok {
+                statusMessage = "\(resp.name ?? name) (PID \(pid)) wurde beendet (\(resp.signal ?? "SIGKILL"))."
+                await telemetry.refreshNow(forcePowerlog: false)
+                return true
+            } else {
+                errorMessage = resp.error ?? "Prozess konnte nicht beendet werden."
+                return false
+            }
+        case .failure(let err):
+            errorMessage = err.localizedDescription
+            return false
+        }
+    }
+
+    func clearStandbyHistory(telemetry: TelemetryStore) async {
+        guard !isBusy else { return }
+        isBusy = true
+        errorMessage = nil
+        statusMessage = nil
+
+        let result: Result<TweakActionResponse, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                let raw = try BPRootRunner.clearStandbyLog()
+                let decoded = try Self.decodeResponse(raw)
+                return .success(decoded)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        isBusy = false
+
+        switch result {
+        case .success(let resp):
+            if resp.ok {
+                statusMessage = "Standby-Verlauf wurde geleert. Neue Phasen werden ab sofort frisch erfasst."
+                await telemetry.refreshNow(forcePowerlog: false)
+            } else {
+                errorMessage = resp.error ?? "Standby-Verlauf konnte nicht geleert werden."
+            }
+        case .failure(let err):
+            errorMessage = err.localizedDescription
+        }
+    }
+
     private nonisolated static func decodeResponse(_ raw: Data) throws -> TweakActionResponse {
         let jsonData: Data
         if let braceIdx = raw.firstIndex(of: UInt8(ascii: "{")) {

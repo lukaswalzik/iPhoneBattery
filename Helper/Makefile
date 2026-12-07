@@ -5,7 +5,7 @@ include $(THEOS)/makefiles/common.mk
 
 TOOL_NAME = battmon
 
-battmon_FILES = main.m BPBatteryReader.m BPProcessMonitor.m BPTweakInspector.m BPTweakManager.m BPCrashAnalyzer.m BPPowerlogReader.m BPStandbyReader.m
+battmon_FILES = main.m BPBatteryReader.m BPProcessMonitor.m BPTweakInspector.m BPTweakManager.m BPLaunchDaemonInspector.m BPCrashAnalyzer.m BPPowerlogReader.m BPStandbyReader.m
 battmon_CFLAGS = -fobjc-arc -I../Shared -Wall -Wno-unused-function
 battmon_FRAMEWORKS = Foundation
 battmon_LIBRARIES = sqlite3

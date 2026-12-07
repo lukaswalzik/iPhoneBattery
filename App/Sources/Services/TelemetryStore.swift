@@ -157,7 +157,7 @@ final class TelemetryStore: ObservableObject {
     func buildTextReport() -> String {
         guard let snap = snapshot else { return "Keine Telemetrie-Daten vorhanden." }
         var lines: [String] = []
-        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.5.0") ===")
+        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.6.0") ===")
         lines.append("Gerät: \(snap.deviceModel ?? "?") | iOS: \(snap.osVersion ?? "?") | Root: \(snap.runningAsRoot == true ? "Ja" : "Nein")")
         if let lastUpdated {
             lines.append("Messung: \(lastUpdated.formatted(date: .abbreviated, time: .standard))")
@@ -207,6 +207,20 @@ final class TelemetryStore: ObservableObject {
                 for n in nodes.prefix(8) {
                     lines.append("  - \(n.name): \(String(format: "%.1f", n.percent))%")
                 }
+            }
+            if let trend = pl.dailyTrend7d, trend.count > 1 {
+                lines.append("[Powerlog 7-Tage-Trend (\(String(format: "%.1f", pl.spanDays ?? Double(trend.count))) Tage)]")
+                for day in trend {
+                    lines.append("  - \(day.dayLabelDE): Top-Eintrag \(day.topConsumer) (\(String(format: "%.1f", day.topConsumerPercent))%) · \(day.topSubsystem) (\(String(format: "%.0f", day.topSubsystemPercent))%)")
+                }
+            }
+        }
+
+        if let daemons = snap.launchDaemons?.filter({ $0.running }), !daemons.isEmpty {
+            lines.append("")
+            lines.append("[Laufende Jailbreak-LaunchDaemons (\(daemons.count))]")
+            for ld in daemons.prefix(6) {
+                lines.append("  - \(ld.execName) (PID \(ld.pid)): Live \(String(format: "%.1f", ld.cpuPercent))% (Sys \(String(format: "%.1f", ld.systemCpuPercent))%) | Gesamt \(String(format: "%.0f", ld.totalCpuSec))s")
             }
         }
 
@@ -371,6 +385,24 @@ final class TelemetryStore: ObservableObject {
         }
 
         if let procs = snap.processes {
+            // Watchdog: Critical Runaway-CPU / Kernel-Loop detector (e.g., nicehelper at 99% sys-CPU with 0 wakeups!)
+            let runaways = procs.filter { p in
+                (p.cpuPercent >= 50.0 || p.systemCpuPercent >= 25.0) && p.name != "BatteryPulse"
+            }.sorted { $0.cpuPercent > $1.cpuPercent }
+            if let runner = runaways.first {
+                let sysNote = runner.systemCpuPercent >= 25.0
+                    ? " (davon \(String(format: "%.0f", runner.systemCpuPercent))% Kernel-CPU — möglicher Busy-Loop!)"
+                    : ""
+                let killHint = runner.isProtectedFromKill
+                    ? " Prüfe im Tab 'Prozesse' die Ursache."
+                    : " Tippe im Tab 'Prozesse' auf \(runner.name), um den Prozess direkt zu beenden."
+                list.append(DiagnosticFinding(
+                    severity: .critical,
+                    title: "Runaway-Prozess: \(runner.name) (\(String(format: "%.0f", runner.cpuPercent))% CPU)",
+                    detail: "PID \(runner.pid) hängt auf extrem hoher CPU-Last\(sysNote).\(killHint)"
+                ))
+            }
+
             let wakeCulprits = procs.filter { $0.wakeupsPerSec >= 60.0 }
             if let top = wakeCulprits.first {
                 let tweakHint = top.injectedTweaks.isEmpty ? "" : " (injizierte Tweaks: \(top.injectedTweaks.prefix(3).joined(separator: ", ")))"

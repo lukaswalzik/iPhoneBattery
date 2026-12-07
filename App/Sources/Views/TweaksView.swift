@@ -8,6 +8,7 @@ struct TweaksView: View {
     @State private var scopeFilter: String = "all"
     @State private var selectedTweak: TweakInfo?
     @State private var pendingToggleTweak: TweakInfo?
+    @State private var pendingKillDaemon: LaunchDaemonInfo?
     @State private var showRestoreConfirmation: Bool = false
     @State private var showRespringConfirmation: Bool = false
 
@@ -126,6 +127,54 @@ struct TweaksView: View {
                     }
                 }
 
+                if let daemons = telemetry.snapshot?.launchDaemons, !daemons.isEmpty {
+                    Section(
+                        header: Text("Jailbreak-LaunchDaemons (\(daemons.count))"),
+                        footer: Text("Eigenständige Root-Dienste aus /var/jb/Library/LaunchDaemons (z. B. nicehelper). Laufen unabhängig von .dylib-Tweaks weiter.")
+                    ) {
+                        ForEach(daemons) { daemon in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(daemon.execName.isEmpty ? daemon.label : daemon.execName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Text(daemon.running ? "AKTIV · PID \(daemon.pid)" : (daemon.enabled ? "BEREIT" : "AUS"))
+                                            .font(.caption2.weight(.bold).monospacedDigit())
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background((daemon.running ? (daemon.cpuPercent >= 25 ? Color.red : Color.green) : Color.gray).opacity(0.2))
+                                            .foregroundColor(daemon.running ? (daemon.cpuPercent >= 25 ? .red : .green) : .secondary)
+                                            .cornerRadius(4)
+                                    }
+                                    Text(daemon.label)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                    if daemon.running {
+                                        Text(String(format: "CPU %.1f%% (Sys %.1f%%) · Gesamt %.0fs · RAM %.1f MB",
+                                                    daemon.cpuPercent, daemon.systemCpuPercent, daemon.totalCpuSec, daemon.physFootprintMB))
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundColor(daemon.cpuPercent >= 25 ? .red : .secondary)
+                                    }
+                                }
+                                if daemon.running && daemon.pid > 1 {
+                                    Button {
+                                        pendingKillDaemon = daemon
+                                    } label: {
+                                        Image(systemName: "xmark.octagon.fill")
+                                            .font(.title3)
+                                            .foregroundColor(.red)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(tweakManager.isBusy)
+                                }
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+
                 Section(
                     header: Text("Installierte Tweaks (\(filteredTweaks.count))"),
                     footer: Text("Deaktivieren benennt die Datei sicher in .dylib.disabled um und speichert ein Backup. Kern-Komponenten (ElleKit, Choicy, BatteryPulse) sind geschützt.")
@@ -148,6 +197,26 @@ struct TweaksView: View {
             }
             .sheet(item: $selectedTweak) { tweak in
                 TweakDetailSheet(tweak: tweak)
+            }
+            .confirmationDialog(
+                pendingKillDaemon.map { "\($0.execName) (PID \($0.pid)) sofort beenden?" } ?? "",
+                isPresented: Binding(
+                    get: { pendingKillDaemon != nil },
+                    set: { if !$0 { pendingKillDaemon = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let daemon = pendingKillDaemon {
+                    Button("Beenden (SIGKILL)", role: .destructive) {
+                        let d = daemon
+                        pendingKillDaemon = nil
+                        Task { await tweakManager.terminateProcess(pid: d.pid, name: d.execName, telemetry: telemetry) }
+                    }
+                }
+            } message: {
+                if let daemon = pendingKillDaemon {
+                    Text("Sendet SIGKILL an \(daemon.execName) (PID \(daemon.pid)). Falls KeepAlive aktiv ist, startet der Daemon danach sauber neu.")
+                }
             }
             .confirmationDialog(
                 pendingToggleTweak.map { $0.enabled ? "\($0.name) deaktivieren?" : "\($0.name) wieder aktivieren?" } ?? "",

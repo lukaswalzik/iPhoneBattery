@@ -6,6 +6,7 @@
 #import "BPProcessMonitor.h"
 #import "BPTweakInspector.h"
 #import "BPTweakManager.h"
+#import "BPLaunchDaemonInspector.h"
 #import "BPCrashAnalyzer.h"
 #import "BPPowerlogReader.h"
 #import "BPStandbyReader.h"
@@ -44,7 +45,7 @@ static void BPPrintUsage(void) {
             "  --tweaks            Show Dopamine tweak injection report\n"
             "  --crashes           Show recent crashes, crash-loops & backtrace suspects\n"
             "  --standby           Show lock/unlock standby drain sessions\n"
-            "  --powerlog          Show 24h Apple Powerlog subsystem & app breakdown\n"
+            "  --powerlog          Show 24h & 7d Apple Powerlog subsystem & app breakdown\n"
             "  --skip-powerlog     Skip Powerlog SQLite query (fast live tick mode)\n"
             "  --sample-ms <ms>    Process sampling window in ms (default: 500, range: 100-5000)\n"
             "  --limit <n>         Max processes to include (default: 45)\n"
@@ -52,6 +53,8 @@ static void BPPrintUsage(void) {
             "  --toggle-tweak <f>  Toggle tweak fileName with --enable or --disable (reversible)\n"
             "  --restore-tweaks    Restore all tweaks modified by BatteryPulse\n"
             "  --tweak-changes     Print BatteryPulse-managed tweak changes journal as JSON\n"
+            "  --kill-pid <pid>    Safely terminate a non-critical runaway process (SIGKILL)\n"
+            "  --clear-standby     Clear stored standby sessions log to start fresh\n"
             "  --respring          Trigger rootless-safe SpringBoard reload (sbreload)\n"
             "  --help              Show this help\n",
             [BP_VERSION_STRING UTF8String]);
@@ -88,6 +91,7 @@ static NSDictionary *BPCollectSnapshot(BOOL includeBattery,
 
     if (includeTweaks) {
         root[@"tweaks"] = [BPTweakInspector inspectTweaksWithProcesses:allProcs];
+        root[@"launchDaemons"] = [BPLaunchDaemonInspector inspectLaunchDaemonsWithProcesses:allProcs];
     }
 
     if (includeProcesses) {
@@ -258,6 +262,8 @@ int main(int argc, char *argv[]) {
         BOOL wantRestoreTweaks = NO;
         BOOL wantTweakChanges = NO;
         BOOL wantRespring = NO;
+        BOOL wantClearStandby = NO;
+        pid_t killPid = 0;
 
         for (int i = 1; i < argc; i++) {
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
@@ -301,12 +307,24 @@ int main(int argc, char *argv[]) {
                 wantRestoreTweaks = YES;
             } else if ([arg isEqualToString:@"--tweak-changes"]) {
                 wantTweakChanges = YES;
+            } else if ([arg isEqualToString:@"--kill-pid"] && i + 1 < argc) {
+                killPid = (pid_t)strtol(argv[++i], NULL, 10);
+            } else if ([arg isEqualToString:@"--clear-standby"]) {
+                wantClearStandby = YES;
             } else if ([arg isEqualToString:@"--respring"]) {
                 wantRespring = YES;
             } else if ([arg isEqualToString:@"--help"] || [arg isEqualToString:@"-h"]) {
                 BPPrintUsage();
                 return 0;
             }
+        }
+
+        if (killPid > 0) {
+            return BPWriteJSONAndExit([BPTweakManager terminateProcessWithPID:killPid]);
+        }
+
+        if (wantClearStandby) {
+            return BPWriteJSONAndExit([BPTweakManager clearStandbyLog]);
         }
 
         if (toggleTweakFile != nil) {

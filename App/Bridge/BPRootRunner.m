@@ -162,4 +162,15 @@ extern char **environ;
     return [self runHelperWithArguments:@[@"--respring"] error:error];
 }
 
++ (nullable NSData *)terminateProcessWithPID:(int32_t)pid
+                                       error:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[
+        @"--kill-pid", [NSString stringWithFormat:@"%d", pid]
+    ] error:error];
+}
+
++ (nullable NSData *)clearStandbyLogWithError:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[@"--clear-standby"] error:error];
+}
+
 @end

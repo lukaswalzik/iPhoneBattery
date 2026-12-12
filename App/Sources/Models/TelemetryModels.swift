@@ -270,6 +270,12 @@ struct TweakActionResponse: Codable {
     let pid: Int?
     let signal: String?
     let cleared: Bool?
+    let label: String?
+    let plistPath: String?
+    let launchctlAvailable: Bool?
+    let loaded: Bool?
+    let running: Bool?
+    let paused: Bool?
     let changes: [TweakChangeRecord]?
 }
 

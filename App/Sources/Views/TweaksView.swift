@@ -11,6 +11,7 @@ struct TweaksView: View {
     @State private var pendingKillDaemon: LaunchDaemonInfo?
     @State private var showRestoreConfirmation: Bool = false
     @State private var showRespringConfirmation: Bool = false
+    @State private var showGuideSheet: Bool = false
 
     private var duplicateNormalizedNames: Set<String> {
         let enabled = (telemetry.snapshot?.tweaks ?? []).filter { $0.enabled }
@@ -203,6 +204,9 @@ struct TweaksView: View {
                         }
                         .padding(.vertical, 4)
                     }
+                    Text("Oranges Symbol = sicher pausieren · Danach oben „Respring“ tippen · Filter „Aus“ = jederzeit wieder einschalten.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
 
                 Section(
@@ -234,6 +238,15 @@ struct TweaksView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("Tweaks")
             .searchable(text: $searchText, prompt: "Tweak oder Ziel-Bundle suchen")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showGuideSheet = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                }
+            }
             .task {
                 await tweakManager.loadManagedChanges()
             }
@@ -298,6 +311,9 @@ struct TweaksView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .sheet(isPresented: $showGuideSheet) {
+            GuideSheetView()
+        }
     }
 
     private var tweakSummary: some View {
@@ -492,6 +508,9 @@ struct TweakDetailSheet: View {
                     row("Datei", tweak.fileName)
                     row("Status", tweak.enabled ? "Aktiviert" : "Deaktiviert (.disabled)")
                     row("Reichweite", tweak.scopeLabelDE)
+                    Text(ProcessExplainer.scopeExplanation(for: tweak.scope))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                     row("Größe", String(format: "%.1f KB", tweak.sizeKB))
                     row("Max. Prozess-Drain", String(format: "%.1f", tweak.maxProcessDrainScore))
                     row("Summe CPU / Wakeups", String(format: "%.1f%% / %.0f/s", tweak.combinedCpuPercent, tweak.combinedWakeupsPerSec))

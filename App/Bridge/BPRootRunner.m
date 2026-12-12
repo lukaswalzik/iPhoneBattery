@@ -173,4 +173,18 @@ extern char **environ;
     return [self runHelperWithArguments:@[@"--clear-standby"] error:error];
 }
 
++ (nullable NSData *)fetchSystemServiceStatus:(NSString *)serviceName
+                                        error:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[@"--service-status", serviceName] error:error];
+}
+
++ (nullable NSData *)setSystemService:(NSString *)serviceName
+                               paused:(BOOL)paused
+                                error:(NSError * _Nullable * _Nullable)error {
+    return [self runHelperWithArguments:@[
+        paused ? @"--pause-service" : @"--resume-service",
+        serviceName
+    ] error:error];
+}
+
 @end

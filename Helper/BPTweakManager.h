@@ -30,6 +30,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// Clears the recorded standby session log (BPStandbyLogPath) to start a fresh baseline.
 + (NSDictionary<NSString *, id> *)clearStandbyLog;
 
+/// Reads live launchd & process status for an allowlisted safe testable system daemon (e.g. nanotimekitcompaniond).
++ (NSDictionary<NSString *, id> *)systemDaemonStatus:(NSString *)name;
+
+/// Temporarily pauses (launchctl bootout) or resumes (launchctl bootstrap) an allowlisted system daemon.
+/// Never writes persistent disable overrides or modifies SSV — a reboot always restores cleanly.
++ (NSDictionary<NSString *, id> *)setSystemDaemon:(NSString *)name paused:(BOOL)paused;
+
 @end
 
 NS_ASSUME_NONNULL_END

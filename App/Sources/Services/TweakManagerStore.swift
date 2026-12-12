@@ -9,6 +9,15 @@ final class TweakManagerStore: ObservableObject {
     @Published var statusMessage: String?
     @Published var errorMessage: String?
 
+    @Published private(set) var nanoTimeKitPaused: Bool = false
+    @Published private(set) var nanoTimeKitRunning: Bool = false
+    @Published private(set) var nanoTimeKitLoaded: Bool = true
+    @Published private(set) var nanoTimeKitLaunchctlAvailable: Bool = true
+    @Published private(set) var nanoTimeKitLabel: String = "com.apple.nanotimekitcompaniond"
+    @Published private(set) var nanoTimeKitPID: Int = 0
+    @Published private(set) var nanoTimeKitStatusChecked: Bool = false
+    @Published var nanoTimeKitNotice: String?
+
     func loadManagedChanges() async {
         let result: Result<TweakActionResponse, Error> = await Task.detached(priority: .utility) {
             do {
@@ -206,6 +215,71 @@ final class TweakManagerStore: ObservableObject {
                 await telemetry.refreshNow(forcePowerlog: false)
             } else {
                 errorMessage = resp.error ?? "Standby-Verlauf konnte nicht geleert werden."
+            }
+        case .failure(let err):
+            errorMessage = err.localizedDescription
+        }
+    }
+
+    func refreshNanoTimeKitStatus() async {
+        let result: Result<TweakActionResponse, Error> = await Task.detached(priority: .utility) {
+            do {
+                let raw = try BPRootRunner.fetchSystemServiceStatus("nanotimekitcompaniond")
+                let decoded = try Self.decodeResponse(raw)
+                return .success(decoded)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        if case .success(let resp) = result, resp.ok {
+            nanoTimeKitStatusChecked = true
+            nanoTimeKitLaunchctlAvailable = resp.launchctlAvailable ?? true
+            nanoTimeKitLoaded = resp.loaded ?? true
+            nanoTimeKitRunning = resp.running ?? false
+            nanoTimeKitPaused = resp.paused ?? false
+            nanoTimeKitPID = resp.pid ?? 0
+            if let lbl = resp.label, !lbl.isEmpty {
+                nanoTimeKitLabel = lbl
+            }
+        }
+    }
+
+    func setNanoTimeKitPaused(_ paused: Bool, telemetry: TelemetryStore) async {
+        guard !isBusy else { return }
+        isBusy = true
+        errorMessage = nil
+        nanoTimeKitNotice = nil
+
+        let result: Result<TweakActionResponse, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                let raw = try BPRootRunner.setSystemService("nanotimekitcompaniond", paused: paused)
+                let decoded = try Self.decodeResponse(raw)
+                return .success(decoded)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        isBusy = false
+
+        switch result {
+        case .success(let resp):
+            nanoTimeKitStatusChecked = true
+            if let avail = resp.launchctlAvailable { nanoTimeKitLaunchctlAvailable = avail }
+            if let loaded = resp.loaded { nanoTimeKitLoaded = loaded }
+            if let running = resp.running { nanoTimeKitRunning = running }
+            if let isPaused = resp.paused { nanoTimeKitPaused = isPaused }
+            if let pid = resp.pid { nanoTimeKitPID = pid }
+            if let lbl = resp.label, !lbl.isEmpty { nanoTimeKitLabel = lbl }
+
+            if resp.ok {
+                nanoTimeKitNotice = paused
+                    ? "nanotimekitcompaniond wurde sicher pausiert (bis zum nächsten Neustart oder Wieder-Starten)."
+                    : "nanotimekitcompaniond wurde wieder aktiviert."
+                await telemetry.refreshNow(forcePowerlog: false)
+            } else {
+                errorMessage = resp.error ?? "Status von nanotimekitcompaniond konnte nicht geändert werden."
             }
         case .failure(let err):
             errorMessage = err.localizedDescription

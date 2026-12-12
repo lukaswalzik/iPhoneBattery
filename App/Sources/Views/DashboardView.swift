@@ -6,6 +6,7 @@ struct DashboardView: View {
 
     @State private var powerlogRange: Int = 0 // 0 = 24h, 1 = 7 Tage
     @State private var showClearStandbyConfirm: Bool = false
+    @State private var showGuideSheet: Bool = false
 
     var body: some View {
         NavigationView {
@@ -62,6 +63,13 @@ struct DashboardView: View {
             .background(Color(UIColor.systemGroupedBackground))
             .navigationTitle("BatteryPulse")
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showGuideSheet = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
                         Button {
@@ -82,6 +90,9 @@ struct DashboardView: View {
                         }
                     }
                 }
+            }
+            .sheet(isPresented: $showGuideSheet) {
+                GuideSheetView()
             }
             .confirmationDialog("Standby-Verlauf zurücksetzen?", isPresented: $showClearStandbyConfirm, titleVisibility: .visible) {
                 Button("Verlauf leeren", role: .destructive) {
@@ -113,6 +124,7 @@ struct DashboardView: View {
         let watts = bat.powerWatts ?? 0.0
         let charging = bat.isCharging == true || ma > 0
         let flowColor: Color = charging ? .cyan : (ma <= -700 ? .red : (ma <= -350 ? .orange : .green))
+        let rating = ProcessExplainer.liveFlowRating(currentMA: ma, charging: charging)
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
@@ -149,6 +161,16 @@ struct DashboardView: View {
                             .cornerRadius(6)
                     }
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(rating.label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(flowColor)
+                Text(rating.detail)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider().opacity(0.3)
@@ -291,7 +313,7 @@ struct DashboardView: View {
                         metricPill(title: "Ausgewertet", value: formatMinutes(st.totalStandbyMinutes), color: .primary)
                     }
                 }
-                Text("\(st.validSessionCount ?? 0) von \(st.sessionCount) Phasen im Mittelwert. Kriterien: ab 30 Min., Akkustand 30–85 % und gültige Kapazitätswerte.")
+                Text("\(st.validSessionCount ?? 0) von \(st.sessionCount) Phasen im Mittelwert · Richtwert Screen-Off: gut < 40 mA · erhöht > 60 mA.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
 
@@ -490,10 +512,18 @@ struct DashboardView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                         ForEach(nodes7d.prefix(8)) { node in
-                            HStack {
-                                Text(node.name)
-                                    .font(.caption)
-                                    .lineLimit(1)
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(node.name)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                    if let desc = ProcessExplainer.shortSummary(for: node.name) {
+                                        Text(desc)
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
                                 Spacer()
                                 Text(String(format: "%.1f%%", node.percent))
                                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -548,10 +578,18 @@ struct DashboardView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundColor(.secondary)
                         ForEach(nodes.prefix(8)) { node in
-                            HStack {
-                                Text(node.name)
-                                    .font(.caption)
-                                    .lineLimit(1)
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(node.name)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                    if let desc = ProcessExplainer.shortSummary(for: node.name) {
+                                        Text(desc)
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
                                 Spacer()
                                 Text(String(format: "%.1f%%", node.percent))
                                     .font(.caption.weight(.semibold).monospacedDigit())

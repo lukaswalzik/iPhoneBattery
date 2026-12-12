@@ -46,6 +46,15 @@ NS_ASSUME_NONNULL_BEGIN
 /// Clears the recorded standby session history via battmon.
 + (nullable NSData *)clearStandbyLogWithError:(NSError * _Nullable * _Nullable)error;
 
+/// Queries live launchd & process status for an allowlisted system daemon via battmon.
++ (nullable NSData *)fetchSystemServiceStatus:(NSString *)serviceName
+                                        error:(NSError * _Nullable * _Nullable)error;
+
+/// Temporarily pauses or resumes an allowlisted system daemon via setuid-root battmon.
++ (nullable NSData *)setSystemService:(NSString *)serviceName
+                               paused:(BOOL)paused
+                                error:(NSError * _Nullable * _Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

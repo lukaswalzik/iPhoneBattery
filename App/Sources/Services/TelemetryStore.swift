@@ -157,7 +157,7 @@ final class TelemetryStore: ObservableObject {
     func buildTextReport() -> String {
         guard let snap = snapshot else { return "Keine Telemetrie-Daten vorhanden." }
         var lines: [String] = []
-        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.6.1") ===")
+        lines.append("=== BatteryPulse Diagnosebericht v\(snap.version ?? "0.7.1") ===")
         lines.append("Gerät: \(snap.deviceModel ?? "?") | iOS: \(snap.osVersion ?? "?") | Root: \(snap.runningAsRoot == true ? "Ja" : "Nein")")
         if let lastUpdated {
             lines.append("Messung: \(lastUpdated.formatted(date: .abbreviated, time: .standard))")

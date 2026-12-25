@@ -1,8 +1,8 @@
 Package: com.lukaswalzik.batterypulse
 Name: BatteryPulse
-Version: 0.6.1
+Version: 0.7.1
 Architecture: iphoneos-arm64
-Description: Hardware battery telemetry (IOKit mA/W/temp/raw capacity), 7-day Powerlog trend, runaway-CPU watchdog with 1-tap process kill, Jailbreak LaunchDaemon & tweak manager, Choicy daemon protection, and reliable Auto-LPM SpringBoard tweak.
+Description: Hardware battery telemetry (IOKit mA/W/temp/raw capacity), self-explanatory German UI & built-in guide, 7-day Powerlog trend, iOS power-saving cockpit, reversible Watch-daemon pause test, runaway-CPU watchdog, LaunchDaemon & tweak manager, and reliable Auto-LPM SpringBoard tweak.
 Maintainer: Lukas Walzik
 Author: Lukas Walzik
 Section: Utilities

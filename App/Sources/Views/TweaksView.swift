@@ -11,6 +11,7 @@ struct TweaksView: View {
     @State private var pendingKillDaemon: LaunchDaemonInfo?
     @State private var showRestoreConfirmation: Bool = false
     @State private var showRespringConfirmation: Bool = false
+    @State private var showGuideSheet: Bool = false
 
     private var duplicateNormalizedNames: Set<String> {
         let enabled = (telemetry.snapshot?.tweaks ?? []).filter { $0.enabled }
@@ -30,29 +31,79 @@ struct TweaksView: View {
         return String(lower.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
 
-    private func isRecommendedPowerCandidate(_ t: TweakInfo, duplicates: Set<String>) -> Bool {
-        guard t.enabled, t.isProtected != true else { return false }
-        if duplicates.contains(Self.normalizedName(t.name)) { return true }
-        if t.impactLevel == "high" { return true }
-        if t.scope == "global_uikit" || t.scope == "daemon" { return true }
-        if t.sizeKB >= 400.0 && t.matchedProcessCount > 0 { return true }
-        return false
+    private func recommendationScore(_ t: TweakInfo, duplicates: Set<String>) -> (score: Double, reason: String?) {
+        guard t.enabled, t.isProtected != true else { return (0, nil) }
+        let lower = t.name.lowercased()
+        let knownDevOrIdleTools: Set<String> = [
+            "bfdecrypttweak", "igspoof", "igamegodloader", "igamegodnoads",
+            "flex", "mobilegoose", "airpodstest", "cydowndebgetter"
+        ]
+        var score: Double = 0
+        var reason: String? = nil
+
+        if duplicates.contains(Self.normalizedName(t.name)) {
+            score += 6000
+            reason = "Duplikat"
+        }
+        if t.sizeKB >= 400.0 && t.matchedProcessCount > 0 && t.scope != "app_specific" {
+            score += 3000 + t.sizeKB
+            if reason == nil { reason = String(format: "Groß · %.1f MB", t.sizeKB / 1024.0) }
+        }
+        if knownDevOrIdleTools.contains(lower) {
+            score += 2500 + t.sizeKB
+            if reason == nil { reason = "Tool / Hook" }
+        }
+        if t.scope == "global_uikit" {
+            score += 1200 + t.sizeKB
+            if reason == nil { reason = "Global UIKit" }
+        }
+        if t.scope == "daemon" && t.matchedProcessCount > 0 && t.sizeKB >= 300.0 {
+            score += 1000 + t.sizeKB
+            if reason == nil { reason = "Daemon-Hook" }
+        }
+        return (score, reason)
     }
 
-    private var filteredTweaks: [TweakInfo] {
+    private func tweaks(for filterKey: String) -> [TweakInfo] {
         let list = telemetry.snapshot?.tweaks ?? []
         let dups = duplicateNormalizedNames
-        let scoped = list.filter { t in
-            switch scopeFilter {
-            case "recommended": return isRecommendedPowerCandidate(t, duplicates: dups)
-            case "high":        return t.impactLevel == "high" || t.impactLevel == "medium"
-            case "global":      return t.scope == "global_uikit" || t.scope == "global_system"
-            case "springboard": return t.scope == "springboard" || t.scope == "springboard_multi"
-            case "daemon":      return t.scope == "daemon"
-            case "disabled":    return !t.enabled
-            default:            return true
-            }
+        let scoped: [TweakInfo]
+        switch filterKey {
+        case "recommended":
+            scoped = list
+                .filter { recommendationScore($0, duplicates: dups).score > 0 }
+                .sorted { a, b in
+                    let sa = recommendationScore(a, duplicates: dups).score
+                    let sb = recommendationScore(b, duplicates: dups).score
+                    if sa != sb { return sa > sb }
+                    return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+                }
+        case "high":
+            scoped = list
+                .filter { $0.enabled && $0.impactLevel == "high" }
+                .sorted { a, b in
+                    if a.combinedCpuPercent != b.combinedCpuPercent { return a.combinedCpuPercent > b.combinedCpuPercent }
+                    if a.sizeKB != b.sizeKB { return a.sizeKB > b.sizeKB }
+                    return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+                }
+        case "global":
+            scoped = list
+                .filter { $0.scope == "global_uikit" || $0.scope == "global_system" }
+                .sorted { $0.sizeKB > $1.sizeKB }
+        case "springboard":
+            scoped = list
+                .filter { $0.scope == "springboard" || $0.scope == "springboard_multi" }
+                .sorted { $0.sizeKB > $1.sizeKB }
+        case "daemon":
+            scoped = list
+                .filter { $0.scope == "daemon" }
+                .sorted { $0.sizeKB > $1.sizeKB }
+        case "disabled":
+            scoped = list.filter { !$0.enabled }
+        default:
+            scoped = list
         }
+
         guard !searchText.trimmingCharacters(in: .whitespaces).isEmpty else { return scoped }
         return scoped.filter {
             $0.name.localizedCaseInsensitiveContains(searchText) ||
@@ -61,8 +112,28 @@ struct TweaksView: View {
         }
     }
 
+    private var filteredTweaks: [TweakInfo] {
+        tweaks(for: scopeFilter)
+    }
+
+    private var activeFilterSectionTitle: String {
+        switch scopeFilter {
+        case "recommended": return "Empfohlen zum Sparen (\(filteredTweaks.count))"
+        case "high":        return "Hoher Einfluss (\(filteredTweaks.count))"
+        case "global":      return "Global UIKit / System (\(filteredTweaks.count))"
+        case "springboard": return "SpringBoard-Tweaks (\(filteredTweaks.count))"
+        case "daemon":      return "Daemon-Tweaks (\(filteredTweaks.count))"
+        case "disabled":    return "Deaktivierte Tweaks (\(filteredTweaks.count))"
+        default:            return "Alle installierten Tweaks (\(filteredTweaks.count))"
+        }
+    }
+
     var body: some View {
-        NavigationView {
+        let allDaemons = telemetry.snapshot?.launchDaemons ?? []
+        let runawayDaemons = allDaemons.filter { $0.running && ($0.cpuPercent >= 25.0 || $0.systemCpuPercent >= 15.0) }
+        let dups = duplicateNormalizedNames
+
+        return NavigationView {
             List {
                 if let err = tweakManager.errorMessage {
                     Section {
@@ -77,6 +148,14 @@ struct TweaksView: View {
                         Label(status, systemImage: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundColor(.green)
+                    }
+                }
+
+                if !runawayDaemons.isEmpty {
+                    Section(header: Text("Auffällige Jailbreak-Daemons (\(runawayDaemons.count))")) {
+                        ForEach(runawayDaemons) { daemon in
+                            launchDaemonRow(daemon)
+                        }
                     }
                 }
 
@@ -115,68 +194,23 @@ struct TweaksView: View {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            chip("Alle", key: "all")
-                            chip("Empfohlen (Sparen)", key: "recommended")
-                            chip("Hoher Einfluss", key: "high")
-                            chip("Global UIKit/Sys", key: "global")
-                            chip("SpringBoard", key: "springboard")
-                            chip("Daemons", key: "daemon")
-                            chip("Deaktiviert", key: "disabled")
+                            chip("Alle", count: tweaks(for: "all").count, key: "all")
+                            chip("Empfohlen", count: tweaks(for: "recommended").count, key: "recommended")
+                            chip("Hoch", count: tweaks(for: "high").count, key: "high")
+                            chip("Global", count: tweaks(for: "global").count, key: "global")
+                            chip("SpringBoard", count: tweaks(for: "springboard").count, key: "springboard")
+                            chip("Daemons", count: tweaks(for: "daemon").count, key: "daemon")
+                            chip("Aus", count: tweaks(for: "disabled").count, key: "disabled")
                         }
                         .padding(.vertical, 4)
                     }
-                }
-
-                if let daemons = telemetry.snapshot?.launchDaemons, !daemons.isEmpty {
-                    Section(
-                        header: Text("Jailbreak-LaunchDaemons (\(daemons.count))"),
-                        footer: Text("Eigenständige Root-Dienste aus /var/jb/Library/LaunchDaemons (z. B. nicehelper). Laufen unabhängig von .dylib-Tweaks weiter.")
-                    ) {
-                        ForEach(daemons) { daemon in
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(daemon.execName.isEmpty ? daemon.label : daemon.execName)
-                                            .font(.subheadline.weight(.semibold))
-                                        Spacer()
-                                        Text(daemon.running ? "AKTIV · PID \(daemon.pid)" : (daemon.enabled ? "BEREIT" : "AUS"))
-                                            .font(.caption2.weight(.bold).monospacedDigit())
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background((daemon.running ? (daemon.cpuPercent >= 25 ? Color.red : Color.green) : Color.gray).opacity(0.2))
-                                            .foregroundColor(daemon.running ? (daemon.cpuPercent >= 25 ? .red : .green) : .secondary)
-                                            .cornerRadius(4)
-                                    }
-                                    Text(daemon.label)
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
-                                    if daemon.running {
-                                        Text(String(format: "CPU %.1f%% (Sys %.1f%%) · Gesamt %.0fs · RAM %.1f MB",
-                                                    daemon.cpuPercent, daemon.systemCpuPercent, daemon.totalCpuSec, daemon.physFootprintMB))
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundColor(daemon.cpuPercent >= 25 ? .red : .secondary)
-                                    }
-                                }
-                                if daemon.running && daemon.pid > 1 {
-                                    Button {
-                                        pendingKillDaemon = daemon
-                                    } label: {
-                                        Image(systemName: "xmark.octagon.fill")
-                                            .font(.title3)
-                                            .foregroundColor(.red)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .disabled(tweakManager.isBusy)
-                                }
-                            }
-                            .padding(.vertical, 3)
-                        }
-                    }
+                    Text("Oranges Symbol = sicher pausieren · Danach oben „Respring“ tippen · Filter „Aus“ = jederzeit wieder einschalten.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
 
                 Section(
-                    header: Text("Installierte Tweaks (\(filteredTweaks.count))"),
+                    header: Text(activeFilterSectionTitle),
                     footer: Text("Deaktivieren benennt die Datei sicher in .dylib.disabled um und speichert ein Backup. Kern-Komponenten (ElleKit, Choicy, BatteryPulse) sind geschützt.")
                 ) {
                     if filteredTweaks.isEmpty {
@@ -184,7 +218,19 @@ struct TweaksView: View {
                             .foregroundColor(.secondary)
                     } else {
                         ForEach(filteredTweaks) { tweak in
-                            tweakRow(tweak)
+                            let recReason = (scopeFilter == "recommended") ? recommendationScore(tweak, duplicates: dups).reason : nil
+                            tweakRow(tweak, highlightReason: recReason)
+                        }
+                    }
+                }
+
+                if !allDaemons.isEmpty {
+                    Section(
+                        header: Text("Jailbreak-LaunchDaemons (\(allDaemons.count))"),
+                        footer: Text("Eigenständige Root-Dienste aus /var/jb/Library/LaunchDaemons (z. B. nicehelper). Laufen unabhängig von .dylib-Tweaks weiter.")
+                    ) {
+                        ForEach(allDaemons) { daemon in
+                            launchDaemonRow(daemon)
                         }
                     }
                 }
@@ -192,6 +238,15 @@ struct TweaksView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("Tweaks")
             .searchable(text: $searchText, prompt: "Tweak oder Ziel-Bundle suchen")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showGuideSheet = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                }
+            }
             .task {
                 await tweakManager.loadManagedChanges()
             }
@@ -256,6 +311,9 @@ struct TweaksView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .sheet(isPresented: $showGuideSheet) {
+            GuideSheetView()
+        }
     }
 
     private var tweakSummary: some View {
@@ -280,10 +338,10 @@ struct TweaksView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func chip(_ title: String, key: String) -> some View {
+    private func chip(_ title: String, count: Int, key: String) -> some View {
         let active = scopeFilter == key
-        return Text(title)
-            .font(.caption.weight(.semibold))
+        return Text("\(title) (\(count))")
+            .font(.caption.weight(.semibold).monospacedDigit())
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(active ? Color.green : Color(UIColor.tertiarySystemFill))
@@ -296,7 +354,48 @@ struct TweaksView: View {
             .accessibilityAddTraits(.isButton)
     }
 
-    private func tweakRow(_ tweak: TweakInfo) -> some View {
+    private func launchDaemonRow(_ daemon: LaunchDaemonInfo) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(daemon.execName.isEmpty ? daemon.label : daemon.execName)
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(daemon.running ? "AKTIV · PID \(daemon.pid)" : (daemon.enabled ? "BEREIT" : "AUS"))
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background((daemon.running ? (daemon.cpuPercent >= 25 ? Color.red : Color.green) : Color.gray).opacity(0.2))
+                        .foregroundColor(daemon.running ? (daemon.cpuPercent >= 25 ? .red : .green) : .secondary)
+                        .cornerRadius(4)
+                }
+                Text(daemon.label)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                if daemon.running {
+                    Text(String(format: "CPU %.1f%% (Sys %.1f%%) · Gesamt %.0fs · RAM %.1f MB",
+                                daemon.cpuPercent, daemon.systemCpuPercent, daemon.totalCpuSec, daemon.physFootprintMB))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundColor(daemon.cpuPercent >= 25 ? .red : .secondary)
+                }
+            }
+            if daemon.running && daemon.pid > 1 {
+                Button {
+                    pendingKillDaemon = daemon
+                } label: {
+                    Image(systemName: "xmark.octagon.fill")
+                        .font(.title3)
+                        .foregroundColor(.red)
+                }
+                .buttonStyle(.borderless)
+                .disabled(tweakManager.isBusy)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func tweakRow(_ tweak: TweakInfo, highlightReason: String? = nil) -> some View {
         HStack(spacing: 10) {
             Button {
                 selectedTweak = tweak
@@ -312,13 +411,23 @@ struct TweaksView: View {
                                 .foregroundColor(.cyan)
                         }
                         Spacer()
-                        Text(tweak.enabled ? tweak.impactLabelDE : "AUS")
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(tweak.impactColor.opacity(0.2))
-                            .foregroundColor(tweak.impactColor)
-                            .cornerRadius(5)
+                        if let reason = highlightReason {
+                            Text(reason)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.22))
+                                .foregroundColor(.orange)
+                                .cornerRadius(5)
+                        } else {
+                            Text(tweak.enabled ? tweak.impactLabelDE : "AUS")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(tweak.impactColor.opacity(0.2))
+                                .foregroundColor(tweak.impactColor)
+                                .cornerRadius(5)
+                        }
                     }
 
                     HStack(spacing: 10) {
@@ -399,6 +508,9 @@ struct TweakDetailSheet: View {
                     row("Datei", tweak.fileName)
                     row("Status", tweak.enabled ? "Aktiviert" : "Deaktiviert (.disabled)")
                     row("Reichweite", tweak.scopeLabelDE)
+                    Text(ProcessExplainer.scopeExplanation(for: tweak.scope))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                     row("Größe", String(format: "%.1f KB", tweak.sizeKB))
                     row("Max. Prozess-Drain", String(format: "%.1f", tweak.maxProcessDrainScore))
                     row("Summe CPU / Wakeups", String(format: "%.1f%% / %.0f/s", tweak.combinedCpuPercent, tweak.combinedWakeupsPerSec))

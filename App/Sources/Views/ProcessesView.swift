@@ -18,6 +18,7 @@ struct ProcessesView: View {
     @State private var sortMode: SortMode = .drain
     @State private var selectedProcess: ProcessTelemetry?
     @State private var showCrashSheet: Bool = false
+    @State private var showGuideSheet: Bool = false
 
     private var filteredProcesses: [ProcessTelemetry] {
         let base = telemetry.snapshot?.processes ?? []
@@ -52,7 +53,7 @@ struct ProcessesView: View {
                     NavigationLink {
                         DaemonTestsView()
                     } label: {
-                        Label("Daemon-Tests", systemImage: "waveform.path.ecg")
+                        Label("Choicy Daemon-Schutz & Tests", systemImage: "waveform.path.ecg")
                     }
                 }
 
@@ -71,11 +72,11 @@ struct ProcessesView: View {
 
                 Section {
                     controlsBar
-                    if sortMode == .cpuTime {
-                        Text("CPU-Zeit seit dem Start des jeweiligen Prozesses. Prozesse können unterschiedlich lange laufen.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+                    Text(sortMode == .cpuTime
+                         ? "CPU-Zeit seit dem Start des jeweiligen Prozesses — ideal, um stille Langzeit-Fresser zu finden. Tippe auf eine Zeile für Erklärung."
+                         : "Tipp: Sortiere nach „CPU-Zeit“ für Langzeit-Fresser oder „CPU %“ für akute Spitzen. Tippe auf eine Zeile für Erklärung & Aktionen.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Section(header: Text("Aktive Prozesse (\(filteredProcesses.count))")) {
@@ -98,6 +99,13 @@ struct ProcessesView: View {
             .navigationTitle("Prozesse & Wakeups")
             .searchable(text: $searchText, prompt: "Prozess, Bundle oder Tweak suchen")
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showGuideSheet = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         Task { await telemetry.refreshNow(forcePowerlog: false) }
@@ -116,6 +124,9 @@ struct ProcessesView: View {
             }
         }
         .navigationViewStyle(.stack)
+        .sheet(isPresented: $showGuideSheet) {
+            GuideSheetView()
+        }
     }
 
     private func summaryBar(_ sum: ProcessSummary) -> some View {
@@ -219,6 +230,7 @@ struct ProcessesView: View {
 
     private func processRow(_ proc: ProcessTelemetry) -> some View {
         let scoreColor: Color = proc.drainScore >= 35 ? .red : (proc.drainScore >= 12 ? .orange : .green)
+        let explanation = ProcessExplainer.shortSummary(for: proc.name) ?? ProcessExplainer.shortSummary(for: proc.bundleId)
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -236,6 +248,13 @@ struct ProcessesView: View {
                     .background(proc.categoryColor.opacity(0.2))
                     .foregroundColor(proc.categoryColor)
                     .cornerRadius(5)
+            }
+
+            if let explanation {
+                Text(explanation)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
             }
 
             HStack(spacing: 12) {
@@ -285,9 +304,37 @@ struct ProcessDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showKillConfirm: Bool = false
 
+    private var explanation: ProcessExplanation? {
+        ProcessExplainer.info(for: proc.name) ?? ProcessExplainer.info(for: proc.bundleId)
+    }
+
     var body: some View {
         NavigationView {
             List {
+                Section(header: Text("Was macht dieser Prozess?")) {
+                    if let exp = explanation {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(exp.shortDE)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(.cyan)
+                            Text(exp.detailDE)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            if let tip = exp.savingTipDE {
+                                Label(tip, systemImage: "lightbulb.fill")
+                                    .font(.caption)
+                                    .foregroundColor(.green)
+                                    .padding(.top, 2)
+                            }
+                        }
+                        .padding(.vertical, 3)
+                    } else {
+                        Text(genericCategoryDescription(for: proc.category))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+
                 Section(header: Text("Prozess-Steuerung")) {
                     if proc.isProtectedFromKill {
                         Label("Geschützter Systemprozess (kann nicht direkt beendet werden)", systemImage: "lock.shield.fill")
@@ -377,6 +424,19 @@ struct ProcessDetailSheet: View {
             Text(label).foregroundColor(.secondary)
             Spacer()
             Text(value).font(.subheadline.monospacedDigit())
+        }
+    }
+
+    private func genericCategoryDescription(for category: String) -> String {
+        switch category {
+        case "app":
+            return "Installierte App oder App-Erweiterung. Wenn sie im Hintergrund ungewöhnlich viel CPU zieht, kannst du sie normal über den App-Switcher schließen."
+        case "jailbreak":
+            return "Eigenständiger Jailbreak-Prozess aus /var/jb. Wenn er dauerhaft hohe CPU-Last erzeugt, prüfe das zugehörige Paket in Sileo."
+        case "springboard":
+            return "Zentrale iOS-Oberflächenkomponente für Display, Homescreen und Sperrbildschirm."
+        default:
+            return "iOS-Hintergrunddienst (Daemon). Ein kurzer CPU-Ausschlag ist normal; nur dauerhafte Spitzen über längere Zeit sind auffällig."
         }
     }
 

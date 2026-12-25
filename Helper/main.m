@@ -55,6 +55,9 @@ static void BPPrintUsage(void) {
             "  --tweak-changes     Print BatteryPulse-managed tweak changes journal as JSON\n"
             "  --kill-pid <pid>    Safely terminate a non-critical runaway process (SIGKILL)\n"
             "  --clear-standby     Clear stored standby sessions log to start fresh\n"
+            "  --service-status <n>Check launchd/process status of allowlisted system service\n"
+            "  --pause-service <n> Temporarily pause allowlisted service until resume/reboot\n"
+            "  --resume-service <n>Resume paused allowlisted service\n"
             "  --respring          Trigger rootless-safe SpringBoard reload (sbreload)\n"
             "  --help              Show this help\n",
             [BP_VERSION_STRING UTF8String]);
@@ -264,6 +267,9 @@ int main(int argc, char *argv[]) {
         BOOL wantRespring = NO;
         BOOL wantClearStandby = NO;
         pid_t killPid = 0;
+        NSString *serviceStatusName = nil;
+        NSString *pauseServiceName = nil;
+        NSString *resumeServiceName = nil;
 
         for (int i = 1; i < argc; i++) {
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
@@ -311,12 +317,30 @@ int main(int argc, char *argv[]) {
                 killPid = (pid_t)strtol(argv[++i], NULL, 10);
             } else if ([arg isEqualToString:@"--clear-standby"]) {
                 wantClearStandby = YES;
+            } else if ([arg isEqualToString:@"--service-status"] && i + 1 < argc) {
+                serviceStatusName = [NSString stringWithUTF8String:argv[++i]];
+            } else if ([arg isEqualToString:@"--pause-service"] && i + 1 < argc) {
+                pauseServiceName = [NSString stringWithUTF8String:argv[++i]];
+            } else if ([arg isEqualToString:@"--resume-service"] && i + 1 < argc) {
+                resumeServiceName = [NSString stringWithUTF8String:argv[++i]];
             } else if ([arg isEqualToString:@"--respring"]) {
                 wantRespring = YES;
             } else if ([arg isEqualToString:@"--help"] || [arg isEqualToString:@"-h"]) {
                 BPPrintUsage();
                 return 0;
             }
+        }
+
+        if (serviceStatusName != nil) {
+            return BPWriteJSONAndExit([BPTweakManager systemDaemonStatus:serviceStatusName]);
+        }
+
+        if (pauseServiceName != nil) {
+            return BPWriteJSONAndExit([BPTweakManager setSystemDaemon:pauseServiceName paused:YES]);
+        }
+
+        if (resumeServiceName != nil) {
+            return BPWriteJSONAndExit([BPTweakManager setSystemDaemon:resumeServiceName paused:NO]);
         }
 
         if (killPid > 0) {

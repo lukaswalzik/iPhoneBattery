@@ -14,6 +14,18 @@ struct DaemonTestsView: View {
 
     var body: some View {
         List {
+            Section {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("Wofür ist das hier?", systemImage: "info.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.cyan)
+                    Text("Choicy-Schutz schaltet KEINE iOS-Dienste ab, sondern verhindert nur, dass Jailbreak-Tweaks in Hintergrund-Daemons geladen werden. Die Einzel-Messung darunter vergleicht zusätzlich den Akkuverbrauch vor/nach dem Schutz.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 3)
+            }
+
             if let error = tests.error {
                 Section {
                     Label(error, systemImage: "exclamationmark.circle")

@@ -316,6 +316,8 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 @property (nonatomic, assign) BOOL lpmWasEnabledBeforeLock;
 @property (nonatomic, assign) BOOL lpmManagedByStandby;
 @property (nonatomic, assign) BOOL lpmManagedByThreshold;
+@property (nonatomic, assign) BOOL thresholdOverrideByUser;
+@property (nonatomic, assign) NSTimeInterval ignoreManualLpmOffUntil;
 
 @property (nonatomic, strong) BPHUDWindow *hudWindow;
 @property (nonatomic, strong) UIView *pillContainer;
@@ -355,6 +357,8 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
         _limitFrameRate60Hz = NO;
         _standbyTrackingEnabled = YES;
         _deviceLocked = NO;
+        _thresholdOverrideByUser = NO;
+        _ignoreManualLpmOffUntil = 0.0;
     }
     return self;
 }
@@ -364,7 +368,49 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
     [self registerNotifications];
 }
 
+- (BOOL)setLowPowerModeInternally:(BOOL)enabled {
+    if (!enabled) {
+        self.ignoreManualLpmOffUntil = [[NSProcessInfo processInfo] systemUptime] + 2.0;
+    }
+    return BPSetLowPowerMode(enabled);
+}
+
+- (void)handleSystemPowerStateChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL lpmNow = BPIsLowPowerModeActive();
+        NSTimeInterval nowUptime = [[NSProcessInfo processInfo] systemUptime];
+        BPLiveBatterySample sample = BPReadQuickBatterySample();
+
+        if (!lpmNow) {
+            // Ignore BatteryPulse's own programmatic LPM-off transitions
+            if (nowUptime < self.ignoreManualLpmOffUntil) {
+                return;
+            }
+            if (self.lpmManagedByStandby) {
+                self.lpmManagedByStandby = NO;
+            }
+            // User manually turned LPM OFF while below threshold -> respect until recharged above threshold
+            if (self.autoLpmThreshold > 0 && sample.valid &&
+                !sample.externalConnected && sample.percent > 0 &&
+                sample.percent <= self.autoLpmThreshold) {
+                self.thresholdOverrideByUser = YES;
+                self.lpmManagedByThreshold = NO;
+            }
+        } else {
+            // If user manually re-enables LPM while unlocked, clear any previous OFF override
+            if (!self.deviceLocked && self.thresholdOverrideByUser && !self.lpmManagedByStandby) {
+                self.thresholdOverrideByUser = NO;
+            }
+        }
+    });
+}
+
 - (void)registerNotifications {
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleSystemPowerStateChanged:)
+                                                 name:NSProcessInfoPowerStateDidChangeNotification
+                                               object:nil];
+
     int prefsToken = 0;
     notify_register_dispatch(BP_NOTIFY_PREFS_CHANGED, &prefsToken, dispatch_get_main_queue(), ^(int token) {
         [self reloadPreferences];
@@ -426,6 +472,9 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 }
 
 - (void)reloadPreferences {
+    NSInteger oldThreshold = self.autoLpmThreshold;
+    NSString *oldProfile = [self.powerProfile copy];
+
     NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:BPPreferencesPath()];
     self.hudEnabled = [prefs[BP_PREF_HUD_ENABLED] boolValue];
     self.hudCompact = [prefs[BP_PREF_HUD_COMPACT] boolValue];
@@ -454,6 +503,12 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
         [self cancelAutoLpmTimers];
     }
     self.autoLpmThreshold = [prefs[BP_PREF_AUTO_LPM_THRESHOLD] integerValue];
+
+    // Only reset a manual LPM-off override if the user explicitly changed the threshold or power profile
+    if (self.autoLpmThreshold != oldThreshold || (oldProfile && ![self.powerProfile isEqualToString:oldProfile])) {
+        self.thresholdOverrideByUser = NO;
+    }
+
     self.reduceMotionEnabled = [prefs[BP_PREF_REDUCE_MOTION] boolValue];
     self.limitFrameRate60Hz = [prefs[BP_PREF_LIMIT_FRAME_RATE] boolValue];
 
@@ -537,10 +592,18 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
     self.lpmWasEnabledBeforeLock = BPIsLowPowerModeActive();
     self.lpmManagedByStandby = NO;
 
+    // Detect if user manually turned off threshold LPM before locking
+    if (!self.lpmWasEnabledBeforeLock && self.lpmManagedByThreshold &&
+        sample.valid && !sample.externalConnected &&
+        sample.percent > 0 && sample.percent <= self.autoLpmThreshold) {
+        self.lpmManagedByThreshold = NO;
+        self.thresholdOverrideByUser = YES;
+    }
+
     [self cancelAutoLpmTimers];
     if (self.hasLockSnapshot && !self.lpmWasEnabledBeforeLock && [self shouldEngageStandbyLPMForSample:sample]) {
         if (self.autoLpmDelaySec <= 0) {
-            self.lpmManagedByStandby = BPSetLowPowerMode(YES);
+            self.lpmManagedByStandby = [self setLowPowerModeInternally:YES];
         } else {
             [self scheduleSleepSafeStandbyLPMTimerWithDelay:(NSTimeInterval)self.autoLpmDelaySec];
         }
@@ -554,7 +617,7 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 
     BPLiveBatterySample sample = BPReadQuickBatterySample();
     if ([self shouldEngageStandbyLPMForSample:sample]) {
-        self.lpmManagedByStandby = BPSetLowPowerMode(YES);
+        self.lpmManagedByStandby = [self setLowPowerModeInternally:YES];
     }
 }
 
@@ -592,7 +655,8 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 
     if (self.lpmManagedByStandby) {
         self.lpmManagedByStandby = NO;
-        BOOL shouldStayOnForThreshold = (self.autoLpmThreshold > 0 &&
+        BOOL shouldStayOnForThreshold = (!self.thresholdOverrideByUser &&
+                                         self.autoLpmThreshold > 0 &&
                                          unlockSample.valid && unlockSample.hasExternalState &&
                                          !unlockSample.externalConnected && unlockSample.percent > 0 &&
                                          unlockSample.percent <= self.autoLpmThreshold);
@@ -600,7 +664,7 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
             if (shouldStayOnForThreshold) {
                 self.lpmManagedByThreshold = YES;
             } else {
-                BPSetLowPowerMode(NO);
+                [self setLowPowerModeInternally:NO];
             }
         }
     }
@@ -614,18 +678,32 @@ static BOOL BPIsWithinNightWindow(NSInteger startHour, NSInteger endHour) {
 - (void)evaluateThresholdLPMWithSample:(BPLiveBatterySample)sample {
     if (!sample.valid) return;
     if (self.autoLpmThreshold <= 0) {
-        if (self.lpmManagedByThreshold) {
-            self.lpmManagedByThreshold = NO;
-        }
+        self.lpmManagedByThreshold = NO;
+        self.thresholdOverrideByUser = NO;
         return;
     }
 
+    // Re-arm threshold Auto-LPM once battery has charged back above the configured threshold
+    if (sample.percent > self.autoLpmThreshold) {
+        self.thresholdOverrideByUser = NO;
+    }
+
     if (!sample.externalConnected && sample.percent > 0 && sample.percent <= self.autoLpmThreshold) {
-        if (!BPIsLowPowerModeActive()) {
-            self.lpmManagedByThreshold = BPSetLowPowerMode(YES);
+        BOOL lpmActive = BPIsLowPowerModeActive();
+        if (!lpmActive) {
+            // If we previously enabled threshold LPM and it is now OFF, the user turned it off manually
+            if (self.lpmManagedByThreshold) {
+                self.lpmManagedByThreshold = NO;
+                self.thresholdOverrideByUser = YES;
+                return;
+            }
+            if (self.thresholdOverrideByUser) {
+                return;
+            }
+            self.lpmManagedByThreshold = [self setLowPowerModeInternally:YES];
         }
     } else if (self.lpmManagedByThreshold && (sample.externalConnected || sample.percent >= self.autoLpmThreshold + 5)) {
-        BPSetLowPowerMode(NO);
+        [self setLowPowerModeInternally:NO];
         self.lpmManagedByThreshold = NO;
     }
 }

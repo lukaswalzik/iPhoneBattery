@@ -11,13 +11,15 @@ struct PowerSaverView: View {
     @State private var shareItems: [Any] = []
     @State private var copiedFeedback: Bool = false
     @State private var showClearStandbyConfirm: Bool = false
+    @State private var showGuideSheet: Bool = false
+    @State private var showNanoTimeKitConfirm: Bool = false
 
     var body: some View {
         NavigationView {
             Form {
                 Section(
                     header: Text("Stromspar-Profile (1-Tap)"),
-                    footer: Text("Profile setzen Auto-LPM, Verzögerung, Schwellenwert und Display-Optionen sofort live ohne Respring.")
+                    footer: Text("Empfehlung: „Alltag Sparsam“ aktiviert sofortigen Auto-Stromsparmodus im Standby und ab 40 % Akkustand — wirkt live ohne Respring.")
                 ) {
                     HStack(spacing: 8) {
                         profileChip("Ausgeglichen", id: "balanced", subtitle: "2m · 30%", color: .cyan)
@@ -28,8 +30,99 @@ struct PowerSaverView: View {
                 }
 
                 Section(
-                    header: Text("Aktive Stromspar-Automatik (Tweak v0.6)"),
-                    footer: Text("Nutzt auf iOS 16 direkt _PMLowPowerMode und sleep-sichere Timer (PCPersistentTimer), reagiert automatisch auf Akkustand-Änderungen und stellt beim Entsperren sauber wieder her.")
+                    header: Text("Apple-Watch-Dienst pausieren (Ohne Watch)"),
+                    footer: Text("100 % sicher & umkehrbar: Verändert keine Systemdateien. Ein normaler iPhone-Neustart (Reboot) startet den Dienst jederzeit automatisch wieder.")
+                ) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label("nanotimekitcompaniond", systemImage: "applewatch.slash")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            nanoTimeKitStatusBadge
+                        }
+                        Text("Gehört eigentlich zur Apple Watch, läuft auf iOS 16 aber teils auch ohne Watch regelmäßig an (~10 % Energie). Wenn du keine Apple Watch hast, kannst du ihn hier risikofrei pausieren.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 2)
+
+                    if let notice = tweakManager.nanoTimeKitNotice {
+                        Label(notice, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundColor(.green)
+                    }
+
+                    if let err = tweakManager.errorMessage {
+                        Label(err, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
+
+                    Button {
+                        showNanoTimeKitConfirm = true
+                    } label: {
+                        Label(
+                            tweakManager.nanoTimeKitPaused
+                                ? "Watch-Dienst wieder starten"
+                                : "Watch-Dienst jetzt pausieren",
+                            systemImage: tweakManager.nanoTimeKitPaused ? "play.circle.fill" : "pause.circle.fill"
+                        )
+                        .foregroundColor(tweakManager.nanoTimeKitPaused ? .green : .orange)
+                    }
+                    .disabled(tweakManager.isBusy || !tweakManager.nanoTimeKitLaunchctlAvailable)
+                }
+
+                Section(
+                    header: Text("iOS-Spar-Cockpit (Direktsprünge)"),
+                    footer: Text("Öffnet direkt die wirksamsten Original-iOS-Einstellungen. Alles ganz normale iOS-Schalter ohne Risiko.")
+                ) {
+                    settingsJumpRow(
+                        icon: "sparkles",
+                        color: .purple,
+                        title: "Siri & Suchen",
+                        detail: "Vorschläge für Suche, Sperr- & Homescreen ausschalten (bremst duetexpertd).",
+                        urlString: "App-Prefs:root=SIRI"
+                    )
+                    settingsJumpRow(
+                        icon: "antenna.radiowaves.left.and.right",
+                        color: .red,
+                        title: "Mobilfunk (5G / LTE)",
+                        detail: "Bei schwachem Netz auf LTE stellen & ganz unten „WLAN-Unterstützung“ ausschalten.",
+                        urlString: "App-Prefs:root=MOBILE_DATA_SETTINGS_ID"
+                    )
+                    settingsJumpRow(
+                        icon: "arrow.triangle.2.circlepath.circle",
+                        color: .blue,
+                        title: "Hintergrundaktualisierung",
+                        detail: "Für Social-Media-Apps (Instagram, YouTube usw.) oder komplett ausschalten.",
+                        urlString: "App-Prefs:root=General&path=AUTO_CONTENT_DOWNLOAD"
+                    )
+                    settingsJumpRow(
+                        icon: "location.fill",
+                        color: .green,
+                        title: "Ortungsdienste & GPS",
+                        detail: "Apps von „Immer“ auf „Beim Verwenden“ · unter Systemdienste „Wichtige Orte“ aus.",
+                        urlString: "App-Prefs:root=Privacy&path=LOCATION"
+                    )
+                    settingsJumpRow(
+                        icon: "display",
+                        color: .cyan,
+                        title: "60 Hz Bildrate beschränken",
+                        detail: "Begrenzt 120 Hz ProMotion auf 60 Hz — entlastet backboardd & GPU im Alltag spürbar.",
+                        urlString: "App-Prefs:root=ACCESSIBILITY&path=MOTION_TITLE"
+                    )
+                    settingsJumpRow(
+                        icon: "photo.on.rectangle.angled",
+                        color: .orange,
+                        title: "Hintergrund & Sperrbildschirm",
+                        detail: "Animierte Wetter-/Astronomie-Hintergründe & Sperrbildschirm-Widgets ziehen extra CPU.",
+                        urlString: "App-Prefs:root=Wallpaper"
+                    )
+                }
+
+                Section(
+                    header: Text("Aktive Stromspar-Automatik (Tweak v0.7.1)"),
+                    footer: Text("Standby-LPM schaltet beim Sperren automatisch in den Stromsparmodus und beim Entsperren zurück. Schaltest du LPM unter der Aktiv-Schwelle manuell aus (Kontrollzentrum/Einstellungen), respektiert BatteryPulse das dauerhaft — erst nach dem Aufladen über die Schwelle greift die Automatik wieder.")
                 ) {
                     HStack {
                         Label("Tweak-Status", systemImage: prefs.tweakInstalled ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -108,7 +201,7 @@ struct PowerSaverView: View {
 
                 Section(
                     header: Text("Daemon- & Tweak-Schutz"),
-                    footer: Text("Pausiere Tweak-Injektion in Hintergrund-Daemons wie nanotimekitcompaniond, duetexpertd oder wifid komplett reversibel über Choicy.")
+                    footer: Text("Blockiert über Choicy nur Jailbreak-Tweaks in Hintergrund-Daemons (die iOS-Dienste selbst laufen normal weiter). Verhindert Crash-Loops und unnötige Tweak-Last.")
                 ) {
                     NavigationLink {
                         DaemonTestsView()
@@ -127,7 +220,7 @@ struct PowerSaverView: View {
 
                 Section(
                     header: Text("Display & ProMotion (iPhone 14 Pro)"),
-                    footer: Text("120 Hz ProMotion und Animationen belasten backboardd und GPU. Falls der direkte 60-Hz-Schalter auf deiner iOS-Version nicht greift, öffne direkt den iOS-Schalter unten.")
+                    footer: Text("120 Hz ProMotion und Animationen belasten backboardd und GPU. Falls der direkte 60-Hz-Schalter auf deiner iOS-Version nicht greift, nutze oben im Spar-Cockpit „60 Hz Bildrate beschränken“.")
                 ) {
                     let maxHz = UIScreen.main.maximumFramesPerSecond
                     HStack {
@@ -143,14 +236,6 @@ struct PowerSaverView: View {
 
                     Toggle("60 Hz Bildrate begrenzen (Experimentell)", isOn: $prefs.limitFrameRate60Hz)
                         .onChange(of: prefs.limitFrameRate60Hz) { _ in prefs.save(notifyProfile: true) }
-
-                    Button {
-                        if let url = URL(string: "App-Prefs:root=ACCESSIBILITY&path=MOTION_TITLE") {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        Label("60 Hz „Bildrate beschränken“ öffnen", systemImage: "arrow.up.forward.app")
-                    }
                 }
 
                 Section(
@@ -223,10 +308,22 @@ struct PowerSaverView: View {
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.6.1")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.7.1")
                 }
             }
             .navigationTitle("Steuerung")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showGuideSheet = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                }
+            }
+            .task {
+                await tweakManager.refreshNanoTimeKitStatus()
+            }
             .sheet(isPresented: $showShareSheet) {
                 ShareSheet(activityItems: shareItems)
             }
@@ -237,8 +334,96 @@ struct PowerSaverView: View {
             } message: {
                 Text("Löscht alle bisherigen Standby-Phasen, damit nach Änderungen sofort eine saubere neue Messung startet.")
             }
+            .confirmationDialog(
+                tweakManager.nanoTimeKitPaused ? "nanotimekitcompaniond wieder starten?" : "nanotimekitcompaniond temporär pausieren?",
+                isPresented: $showNanoTimeKitConfirm,
+                titleVisibility: .visible
+            ) {
+                Button(
+                    tweakManager.nanoTimeKitPaused ? "Jetzt wieder starten" : "Sicher pausieren (bis Reboot)",
+                    role: tweakManager.nanoTimeKitPaused ? nil : .destructive
+                ) {
+                    let shouldPause = !tweakManager.nanoTimeKitPaused
+                    Task { await tweakManager.setNanoTimeKitPaused(shouldPause, telemetry: telemetry) }
+                }
+            } message: {
+                Text(tweakManager.nanoTimeKitPaused
+                     ? "Lädt \(tweakManager.nanoTimeKitLabel) wieder in launchd. Falls iOS 16 den Cache-Neustart ablehnt, startet ein normaler iPhone-Neustart den Dienst automatisch."
+                     : "Entlädt \(tweakManager.nanoTimeKitLabel) temporär per launchctl bootout. Es werden keine Systemdateien verändert — nach einem Neustart läuft der Dienst automatisch wieder normal.")
+            }
         }
         .navigationViewStyle(.stack)
+        .sheet(isPresented: $showGuideSheet) {
+            GuideSheetView()
+        }
+    }
+
+    private var nanoTimeKitStatusBadge: some View {
+        let label: String
+        let color: Color
+        if !tweakManager.nanoTimeKitStatusChecked {
+            label = "Prüfe…"
+            color = .secondary
+        } else if !tweakManager.nanoTimeKitLaunchctlAvailable {
+            label = "Kein launchctl"
+            color = .orange
+        } else if tweakManager.nanoTimeKitPaused {
+            label = "Pausiert"
+            color = .green
+        } else if tweakManager.nanoTimeKitRunning {
+            label = "Läuft · PID \(tweakManager.nanoTimeKitPID)"
+            color = .orange
+        } else {
+            label = "Aktiv (Bereit)"
+            color = .cyan
+        }
+
+        return Text(label)
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.2))
+            .foregroundColor(color)
+            .cornerRadius(6)
+    }
+
+    private func settingsJumpRow(icon: String, color: Color, title: String, detail: String, urlString: String) -> some View {
+        Button {
+            openSettingsURL(urlString)
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundColor(color)
+                    .font(.body)
+                    .frame(width: 22)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.top, 3)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func openSettingsURL(_ primary: String) {
+        if let url = URL(string: primary) {
+            UIApplication.shared.open(url, options: [:]) { success in
+                if !success, let fallback = URL(string: "App-Prefs:root=General") {
+                    UIApplication.shared.open(fallback)
+                }
+            }
+        }
     }
 
     private func profileChip(_ title: String, id: String, subtitle: String, color: Color) -> some View {

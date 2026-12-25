@@ -60,7 +60,7 @@ struct GuideSheetView: View {
                         icon: "bolt.shield.fill",
                         color: .green,
                         title: "Auto-Stromsparmodus (Steuerung)",
-                        detail: "Schaltet beim Sperren automatisch den iOS-Stromsparmodus ein und beim Entsperren wieder aus. Bremst Hintergrund-Syncs und spart im Standby spürbar Strom."
+                        detail: "Schaltet beim Sperren und unter deiner Akku-Schwelle automatisch den Stromsparmodus ein. Wenn du ihn manuell ausschaltest (Kontrollzentrum/Einstellungen), respektiert BatteryPulse das bis zum nächsten Aufladen über die Schwelle."
                     )
                     featureRow(
                         icon: "slider.horizontal.3",

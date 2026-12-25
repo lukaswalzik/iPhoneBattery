@@ -121,8 +121,8 @@ struct PowerSaverView: View {
                 }
 
                 Section(
-                    header: Text("Aktive Stromspar-Automatik (Tweak v0.7)"),
-                    footer: Text("Standby-LPM schaltet beim Sperren automatisch in den Stromsparmodus und beim Entsperren zurück. „Aktiv“-Schwelle schaltet LPM zusätzlich dauerhaft ein, sobald der Akku darunter fällt.")
+                    header: Text("Aktive Stromspar-Automatik (Tweak v0.7.1)"),
+                    footer: Text("Standby-LPM schaltet beim Sperren automatisch in den Stromsparmodus und beim Entsperren zurück. Schaltest du LPM unter der Aktiv-Schwelle manuell aus (Kontrollzentrum/Einstellungen), respektiert BatteryPulse das dauerhaft — erst nach dem Aufladen über die Schwelle greift die Automatik wieder.")
                 ) {
                     HStack {
                         Label("Tweak-Status", systemImage: prefs.tweakInstalled ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -308,7 +308,7 @@ struct PowerSaverView: View {
                 Section(header: Text("System & CLI")) {
                     infoLine("Helper-Pfad", BPRootRunner.helperBinaryPath())
                     infoLine("CLI-Nutzung (SSH)", "battmon --pretty --powerlog --standby")
-                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.7.0")
+                    infoLine("Paket", "com.lukaswalzik.batterypulse v0.7.1")
                 }
             }
             .navigationTitle("Steuerung")
